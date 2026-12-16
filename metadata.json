@@ -1,0 +1,8 @@
+{
+  "name": "Resto’MAX",
+  "description": "Resto’MAX simplifie la gestion de votre restaurant : commandes, caisse POS, cuisine, stocks, menu QR code, personnel et finances depuis une seule plateforme.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
