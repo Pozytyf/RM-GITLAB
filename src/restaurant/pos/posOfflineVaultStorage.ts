@@ -166,13 +166,13 @@ export async function migrateLegacyPosOfflineData(scope: string, restaurantId: s
   if (!snapshot && queue.length === 0) return { migratedSnapshots: 0, migratedQueue: 0 };
 
   if (snapshot) {
-    await putEncrypted(scope, 'snapshots', restaurantId, restaurantId, snapshot);
-    const check = await getEncrypted<PosSnapshot>(scope, 'snapshots', restaurantId);
+    await putEncrypted(scope, 'snapshots', `${scope}::${restaurantId}`, restaurantId, snapshot);
+    const check = await getEncrypted<PosSnapshot>(scope, 'snapshots', `${scope}::${restaurantId}`);
     if (!check || check.updatedAt !== snapshot.updatedAt) throw new Error('Vérification du cache menu chiffré échouée ; les données historiques sont conservées.');
   }
   for (const entry of queue) {
-    await putEncrypted(scope, 'queue', entry.localId, restaurantId, entry);
-    const check = await getEncrypted<OfflineQueueEntry>(scope, 'queue', entry.localId);
+    await putEncrypted(scope, 'queue', `${scope}::${entry.localId}`, restaurantId, entry);
+    const check = await getEncrypted<OfflineQueueEntry>(scope, 'queue', `${scope}::${entry.localId}`);
     if (!check || check.localId !== entry.localId) throw new Error('Vérification de la file POS chiffrée échouée ; les données historiques sont conservées.');
   }
 
@@ -198,15 +198,15 @@ export async function migrateLegacyPosOfflineData(scope: string, restaurantId: s
 }
 
 export async function savePosSnapshot(snapshot: PosSnapshot, scope: string): Promise<void> {
-  await putEncrypted(scope, 'snapshots', snapshot.restaurantId, snapshot.restaurantId, snapshot);
+  await putEncrypted(scope, 'snapshots', `${scope}::${snapshot.restaurantId}`, snapshot.restaurantId, snapshot);
 }
 
 export async function loadPosSnapshot(restaurantId: string, scope: string): Promise<PosSnapshot | null> {
-  return getEncrypted<PosSnapshot>(scope, 'snapshots', restaurantId);
+  return getEncrypted<PosSnapshot>(scope, 'snapshots', `${scope}::${restaurantId}`);
 }
 
 export async function putOfflineQueueEntry(entry: OfflineQueueEntry, scope: string): Promise<OfflineQueueEntry> {
-  await putEncrypted(scope, 'queue', entry.localId, entry.restaurantId, entry);
+  await putEncrypted(scope, 'queue', `${scope}::${entry.localId}`, entry.restaurantId, entry);
   return entry;
 }
 
@@ -215,7 +215,7 @@ export async function listOfflineQueue(restaurantId: string, scope: string): Pro
 }
 
 export async function getOfflineQueueEntry(localId: string, scope: string): Promise<OfflineQueueEntry | null> {
-  return getEncrypted<OfflineQueueEntry>(scope, 'queue', localId);
+  return getEncrypted<OfflineQueueEntry>(scope, 'queue', `${scope}::${localId}`);
 }
 
 export async function attachPaymentToOfflineOrder(localId: string, payment: import('./posOfflineDb').OfflineAttachedPayment, scope: string): Promise<import('./posOfflineDb').OfflineCreateOrderEntry | null> {
@@ -238,7 +238,7 @@ export async function removeOfflineQueueEntry(localId: string, scope: string): P
   const db = await openDb();
   try {
     const tx = db.transaction(QUEUE, 'readwrite');
-    tx.objectStore(QUEUE).delete(localId);
+    tx.objectStore(QUEUE).delete(`${scope}::${localId}`);
     await transactionDone(tx);
   } finally { db.close(); }
 }
@@ -247,10 +247,10 @@ export async function purgeEncryptedPosOfflineStorage(scope: string, restaurantI
   const db = await openDb();
   try {
     const tx = db.transaction([SNAPSHOTS, QUEUE, VAULTS], 'readwrite');
-    tx.objectStore(SNAPSHOTS).delete(restaurantId);
+    tx.objectStore(SNAPSHOTS).delete(`${scope}::${restaurantId}`);
     const q = tx.objectStore(QUEUE);
     const rows = await requestValue<EncryptedRow[]>(q.index(QUEUE_INDEX).getAll(restaurantId));
-    rows.forEach(row => q.delete(row.recordId));
+    rows.filter(row => row.scope === scope).forEach(row => q.delete(row.recordId));
     tx.objectStore(VAULTS).delete(scope);
     await transactionDone(tx);
   } finally { db.close(); }

@@ -137,7 +137,11 @@ test('POS IndexedDB vault encrypts snapshots and queue, and isolates user scopes
     const scopeB = 'restaurant-vault-test:user-b';
     const setupB = await createPosOfflineVault(scopeB, 'autre phrase secrète suffisamment longue B');
     await savePosOfflineKeyEnvelopes(scopeB, setupB.envelopes);
+    await savePosSnapshot({ ...snapshot, items: [{ id: 'scope-b-item', name: 'Autre profil' }] } as never, scopeB);
     assert.deepEqual(await listOfflineQueue('restaurant-vault-test', scopeB), []);
+    await unlockPosOfflineVault(scopeA, 'phrase secrète suffisamment longue A', setupA.envelopes);
+    const stillIsolated = await loadPosSnapshot('restaurant-vault-test', scopeA);
+    assert.equal(stillIsolated?.items[0].name, 'Plat confidentiel');
   } finally {
     lockPosOfflineVault();
     if (previous) Object.defineProperty(globalThis, 'indexedDB', previous);

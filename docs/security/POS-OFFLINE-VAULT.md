@@ -12,7 +12,7 @@ Le module `src/restaurant/pos/posOfflineCrypto.ts` fournit les primitives crypto
 
 **Le chiffrement est maintenant branché au flux POS** via `posOfflineVaultStorage.ts` et `PosOfflineVaultGate.tsx`. Le POS exige un déverrouillage avant de charger le cache ou la file hors ligne. Les snapshots et commandes en attente sont enregistrés dans une base IndexedDB dédiée sous AES-256-GCM ; les enveloppes de clé sont conservées séparément dans IndexedDB. Le coffre est lié au couple restaurant/utilisateur, verrouillé lors du changement de profil et à la sortie de l’écran POS, et peut être verrouillé manuellement.
 
-La migration de l’ancienne base `restomax_pos_offline` copie les snapshots et la file dans le nouveau stockage, relit et vérifie les données déchiffrées, puis supprime uniquement les anciennes lignes du restaurant concerné. Si une copie ou une vérification échoue, la migration s’arrête et les lignes historiques ne sont pas supprimées.
+La migration de l’ancienne base `restomax_pos_offline` copie les snapshots et la file dans le nouveau stockage, relit et vérifie les données déchiffrées, puis supprime uniquement les anciennes lignes du restaurant concerné. L’ancien format ne distinguait pas les opérateurs : la file historique est donc rattachée au profil qui effectue le premier déverrouillage. Vérifiez ce profil avant la migration. Si une copie ou une vérification échoue, la migration s’arrête et les lignes historiques ne sont pas supprimées.
 
 ## Contrat de persistance à appliquer à l'intégration
 

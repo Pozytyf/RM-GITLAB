@@ -95,6 +95,7 @@ export function PosOfflineVaultGate({
 
         {mode === 'enroll' && <>
           <p className="text-sm">Créez une phrase secrète qui sera demandée à l’ouverture du POS sur cet appareil.</p>
+          <p className="rounded-lg bg-amber-500/10 p-3 text-xs text-amber-700">Les données historiques n’ayant pas de champ opérateur, la première migration associe la file hors ligne existante au profil utilisateur qui termine le premier déverrouillage. Vérifiez l’opérateur choisi avant cette première migration.</p>
           <label className="block text-xs font-semibold">Phrase secrète (12 caractères minimum)</label>
           <input data-testid="pos-vault-passphrase" type="password" autoComplete="new-password" value={passphrase} onChange={e => setPassphrase(e.target.value)} className="w-full rounded-lg border border-[var(--rm-border)] bg-[var(--rm-surface-muted)] p-3 text-sm" />
           <label className="block text-xs font-semibold">Confirmer la phrase secrète</label>
