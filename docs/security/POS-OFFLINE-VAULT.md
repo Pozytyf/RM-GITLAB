@@ -26,7 +26,7 @@ La migration de l’ancienne base `restomax_pos_offline` copie les snapshots et 
 - API authentifiée sous `/api/restaurant/pos-offline-vault`, permission `pos:use`, isolation tenant par RLS et utilisateur par filtre applicatif. Le serveur ne reçoit ni phrase secrète, ni code de secours, ni DEK en clair.
 - Les fragments sont idempotents : réenvoyer un fragment identique est accepté ; un fragment différent au même index est refusé. Une sauvegarde incomplète n'est jamais proposée à la restauration. La nouvelle sauvegarde ne remplace l'ancienne qu'après vérification de son intégrité.
 - La migration `202612170101_pos_offline_vault_backups` crée les tables de sauvegarde et applique une politique RLS tenant sur PostgreSQL. Les endpoints imposent aussi le couple utilisateur/restaurant dans chaque requête.
-- Une seule sauvegarde complète est conservée par utilisateur et restaurant. Une seule session d'envoi inachevée est autorisée par utilisateur ; un nouvel envoi supprime les fragments abandonnés précédents.
+- Une seule sauvegarde complète est conservée par utilisateur et restaurant. Une seule session d'envoi inachevée est autorisée par utilisateur et restaurant ; un nouvel envoi supprime les fragments abandonnés précédents.
 - Sur un nouvel appareil, se connecter au même compte utilisateur et au même restaurant, choisir **Restaurer une sauvegarde depuis un autre appareil**, saisir le code de secours et définir une nouvelle phrase secrète. Le client vérifie le hash, déchiffre et authentifie chaque enregistrement avant import dans un profil navigateur vide. La restauration refuse d'écraser des données POS locales chiffrées ou historiques.
 - La restauration conserve le même code de secours ; conserver ce code en lieu sûr. Effectuer une nouvelle sauvegarde après toute rotation de phrase secrète afin de mettre à jour l'enveloppe distante.
 - Récupération administrateur : sans clé d'escrow organisationnelle, l'administrateur ne peut pas déchiffrer une sauvegarde. Une récupération administrateur du contenu exige une clé privée d'escrow sous KMS et contrôle multi-administrateurs ; ce dépôt ne met pas en place cet escrow.
@@ -34,6 +34,7 @@ La migration de l’ancienne base `restomax_pos_offline` copie les snapshots et 
 ## Limites
 
 - La sauvegarde distante est déclenchée manuellement depuis le POS ; elle n'est pas automatique après chaque commande ni après chaque synchronisation. Effectuer une sauvegarde après les opérations importantes et avant de changer d'appareil.
+- Ce mécanisme est une sauvegarde/restauration ponctuelle, pas une réplication en temps réel de la file hors ligne. Éviter de travailler hors ligne simultanément sur deux appareils ; les commandes créées après la dernière sauvegarde ne sont pas présentes sur l'autre appareil.
 - Si l'appareil est détruit avant que les commandes locales non synchronisées ne soient synchronisées, ces commandes sont perdues.
 - PBKDF2 est choisi pour sa disponibilité WebCrypto large ; les performances doivent être mesurées sur les terminaux POS ciblés.
 - Le chiffrement navigateur ne protège pas contre un poste déjà compromis par un script exécuté dans la même origine pendant que le coffre est déverrouillé.

@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { requirePermission } from '../auth.ts';
-import { getKnex } from '../db.ts';
+import { withTransaction } from '../knex.ts';
 import { consumeRateLimit } from '../rateLimit.ts';
 import { validateBody } from '../validation/validate.ts';
 
@@ -46,27 +46,30 @@ posOfflineVaultRouter.get('/latest', async (req, res, next) => {
   try {
     const { restaurantId, userId } = scopeOf(req);
     await limit('read', userId, 60, 60_000);
-    const kx = getKnex();
-    const backup = await kx('pos_offline_vault_backups')
-      .where({ restaurant_id: restaurantId, user_id: userId, status: 'READY' })
-      .orderBy('completed_at', 'desc')
-      .first();
+    const backup = await withTransaction(async trx => {
+      const meta = await trx('pos_offline_vault_backups')
+        .where({ restaurant_id: restaurantId, user_id: userId, status: 'READY' })
+        .orderBy('completed_at', 'desc')
+        .first();
+      if (!meta) return null;
+      const chunks = await trx('pos_offline_vault_backup_chunks')
+        .select('chunk_index', 'payload', 'byte_length')
+        .where({ backup_id: meta.id, restaurant_id: restaurantId, user_id: userId })
+        .orderBy('chunk_index', 'asc');
+      return { meta, chunks };
+    });
+    res.setHeader('Cache-Control', 'no-store');
     if (!backup) {
       res.status(404).json({ error: 'Aucune sauvegarde POS disponible pour ce profil.' });
       return;
     }
-    const rows = await kx('pos_offline_vault_backup_chunks')
-      .select('chunk_index', 'payload', 'byte_length')
-      .where({ backup_id: backup.id, restaurant_id: restaurantId, user_id: userId })
-      .orderBy('chunk_index', 'asc');
-    res.setHeader('Cache-Control', 'no-store');
     res.json({
-      backupId: backup.id,
-      chunkCount: Number(backup.chunk_count),
-      totalBytes: Number(backup.total_bytes),
-      sha256: String(backup.sha256),
-      completedAt: backup.completed_at,
-      chunks: rows.map(row => ({
+      backupId: backup.meta.id,
+      chunkCount: Number(backup.meta.chunk_count),
+      totalBytes: Number(backup.meta.total_bytes),
+      sha256: String(backup.meta.sha256),
+      completedAt: backup.meta.completed_at,
+      chunks: backup.chunks.map(row => ({
         index: Number(row.chunk_index),
         payload: String(row.payload),
         byteLength: Number(row.byte_length),
@@ -80,35 +83,42 @@ posOfflineVaultRouter.post('/', validateBody(beginSchema), async (req, res, next
     const { restaurantId, userId } = scopeOf(req);
     await limit('begin', userId, 8, 60 * 60_000);
     const { backupId, chunkCount, totalBytes, sha256 } = req.body as z.infer<typeof beginSchema>;
-    const kx = getKnex();
-    const existing = await kx('pos_offline_vault_backups')
-      .where({ id: backupId, restaurant_id: restaurantId, user_id: userId })
-      .first();
-    if (existing) {
-      if (Number(existing.chunk_count) !== chunkCount || Number(existing.total_bytes) !== totalBytes || String(existing.sha256) !== sha256.toLowerCase()) {
-        res.status(409).json({ error: 'Identifiant de sauvegarde déjà utilisé avec un contenu différent.' });
-        return;
+    const outcome = await withTransaction(async trx => {
+      const existing = await trx('pos_offline_vault_backups')
+        .where({ id: backupId, restaurant_id: restaurantId, user_id: userId })
+        .first();
+      if (existing) {
+        if (Number(existing.chunk_count) !== chunkCount || Number(existing.total_bytes) !== totalBytes || String(existing.sha256) !== sha256.toLowerCase()) {
+          return { kind: 'conflict' as const };
+        }
+        return { kind: 'existing' as const, status: String(existing.status) };
       }
-      res.json({ backupId, status: existing.status });
+      // Keep at most one incomplete upload per user and restaurant.
+      await trx('pos_offline_vault_backups')
+        .where({ restaurant_id: restaurantId, user_id: userId, status: 'UPLOADING' })
+        .del();
+      await trx('pos_offline_vault_backups').insert({
+        id: backupId,
+        restaurant_id: restaurantId,
+        user_id: userId,
+        chunk_count: chunkCount,
+        total_bytes: totalBytes,
+        sha256: sha256.toLowerCase(),
+        status: 'UPLOADING',
+        created_at: new Date().toISOString(),
+        completed_at: null,
+      });
+      return { kind: 'created' as const };
+    });
+    if (outcome.kind === 'conflict') {
+      res.status(409).json({ error: 'Identifiant de sauvegarde déjà utilisé avec un contenu différent.' });
       return;
     }
-    const now = new Date().toISOString();
-    // Keep at most one incomplete upload per user; a retry replaces its abandoned staging data.
-    await kx('pos_offline_vault_backups')
-      .where({ restaurant_id: restaurantId, user_id: userId, status: 'UPLOADING' })
-      .del();
-    await kx('pos_offline_vault_backups').insert({
-      id: backupId,
-      restaurant_id: restaurantId,
-      user_id: userId,
-      chunk_count: chunkCount,
-      total_bytes: totalBytes,
-      sha256: sha256.toLowerCase(),
-      status: 'UPLOADING',
-      created_at: now,
-      completed_at: null,
-    });
-    res.status(201).json({ backupId, status: 'UPLOADING' });
+    if (outcome.kind === 'created') {
+      res.status(201).json({ backupId, status: 'UPLOADING' });
+      return;
+    }
+    res.json({ backupId, status: outcome.status });
   } catch (error) { next(error); }
 });
 
@@ -124,34 +134,42 @@ posOfflineVaultRouter.put('/:backupId/chunks/:index', validateBody(chunkSchema),
       res.status(400).json({ error: 'Fragment de sauvegarde invalide.' });
       return;
     }
-    const kx = getKnex();
-    const backup = await kx('pos_offline_vault_backups')
-      .where({ id: backupId, restaurant_id: restaurantId, user_id: userId, status: 'UPLOADING' })
-      .first();
-    if (!backup) {
-      res.status(404).json({ error: 'Session de sauvegarde introuvable ou terminée.' });
-      return;
-    }
-    if (index >= Number(backup.chunk_count) || bytes.length > CHUNK_BYTES ||
-      (index < Number(backup.chunk_count) - 1 && bytes.length !== CHUNK_BYTES)) {
-      res.status(400).json({ error: 'Taille ou index de fragment incohérent.' });
-      return;
-    }
-    const id = `${backupId}:${index}`;
-    const existing = await kx('pos_offline_vault_backup_chunks').where({ id, restaurant_id: restaurantId, user_id: userId }).first();
-    if (existing) {
-      if (String(existing.payload) !== body.payload || Number(existing.byte_length) !== bytes.length) {
-        res.status(409).json({ error: 'Ce fragment a déjà été reçu avec un contenu différent.' });
-        return;
+    const outcome = await withTransaction(async trx => {
+      const backup = await trx('pos_offline_vault_backups')
+        .where({ id: backupId, restaurant_id: restaurantId, user_id: userId, status: 'UPLOADING' })
+        .first();
+      if (!backup) return { kind: 'not_found' as const };
+      if (index >= Number(backup.chunk_count) || bytes.length > CHUNK_BYTES ||
+          (index < Number(backup.chunk_count) - 1 && bytes.length !== CHUNK_BYTES)) {
+        return { kind: 'invalid' as const };
       }
-      res.json({ received: index });
-      return;
-    }
-    await kx('pos_offline_vault_backup_chunks').insert({
-      id, backup_id: backupId, restaurant_id: restaurantId, user_id: userId,
-      chunk_index: index, payload: body.payload, byte_length: bytes.length,
+      const id = `${backupId}:${index}`;
+      const existing = await trx('pos_offline_vault_backup_chunks')
+        .where({ id, restaurant_id: restaurantId, user_id: userId })
+        .first();
+      if (existing) {
+        if (String(existing.payload) !== body.payload || Number(existing.byte_length) !== bytes.length) {
+          return { kind: 'conflict' as const };
+        }
+        return { kind: 'existing' as const };
+      }
+      await trx('pos_offline_vault_backup_chunks').insert({
+        id, backup_id: backupId, restaurant_id: restaurantId, user_id: userId,
+        chunk_index: index, payload: body.payload, byte_length: bytes.length,
+      });
+      return { kind: 'created' as const };
     });
-    res.status(201).json({ received: index });
+    if (outcome.kind === 'not_found') {
+      res.status(404).json({ error: 'Session de sauvegarde introuvable ou terminée.' });
+    } else if (outcome.kind === 'invalid') {
+      res.status(400).json({ error: 'Taille ou index de fragment incohérent.' });
+    } else if (outcome.kind === 'conflict') {
+      res.status(409).json({ error: 'Ce fragment a déjà été reçu avec un contenu différent.' });
+    } else if (outcome.kind === 'created') {
+      res.status(201).json({ received: index });
+    } else {
+      res.json({ received: index });
+    }
   } catch (error) { next(error); }
 });
 
@@ -160,33 +178,26 @@ posOfflineVaultRouter.post('/:backupId/complete', async (req, res, next) => {
     const { restaurantId, userId } = scopeOf(req);
     await limit('complete', userId, 12, 60 * 60_000);
     const backupId = String(req.params.backupId);
-    const kx = getKnex();
-    const backup = await kx('pos_offline_vault_backups')
-      .where({ id: backupId, restaurant_id: restaurantId, user_id: userId })
-      .first();
-    if (!backup) {
-      res.status(404).json({ error: 'Session de sauvegarde introuvable.' });
-      return;
-    }
-    if (backup.status === 'READY') {
-      res.json({ backupId, status: 'READY', completedAt: backup.completed_at });
-      return;
-    }
-    const chunks = await kx('pos_offline_vault_backup_chunks')
-      .where({ backup_id: backupId, restaurant_id: restaurantId, user_id: userId })
-      .orderBy('chunk_index', 'asc');
-    if (chunks.length !== Number(backup.chunk_count) || chunks.some((row, index) => Number(row.chunk_index) !== index)) {
-      res.status(409).json({ error: 'La sauvegarde est incomplète : certains fragments manquent.' });
-      return;
-    }
-    const bytes = Buffer.concat(chunks.map(row => Buffer.from(String(row.payload), 'base64')));
-    if (bytes.length !== Number(backup.total_bytes) ||
-      createHash('sha256').update(bytes).digest('hex') !== String(backup.sha256)) {
-      res.status(422).json({ error: 'Intégrité de la sauvegarde non vérifiée.' });
-      return;
-    }
-    const completedAt = new Date().toISOString();
-    await kx.transaction(async trx => {
+    const outcome = await withTransaction(async trx => {
+      const backup = await trx('pos_offline_vault_backups')
+        .where({ id: backupId, restaurant_id: restaurantId, user_id: userId })
+        .first();
+      if (!backup) return { kind: 'not_found' as const };
+      if (backup.status === 'READY') {
+        return { kind: 'ready' as const, completedAt: backup.completed_at };
+      }
+      const chunks = await trx('pos_offline_vault_backup_chunks')
+        .where({ backup_id: backupId, restaurant_id: restaurantId, user_id: userId })
+        .orderBy('chunk_index', 'asc');
+      if (chunks.length !== Number(backup.chunk_count) || chunks.some((row, index) => Number(row.chunk_index) !== index)) {
+        return { kind: 'incomplete' as const };
+      }
+      const bytes = Buffer.concat(chunks.map(row => Buffer.from(String(row.payload), 'base64')));
+      if (bytes.length !== Number(backup.total_bytes) ||
+          createHash('sha256').update(bytes).digest('hex') !== String(backup.sha256)) {
+        return { kind: 'integrity' as const };
+      }
+      const completedAt = new Date().toISOString();
       await trx('pos_offline_vault_backups')
         .where({ restaurant_id: restaurantId, user_id: userId, status: 'READY' })
         .whereNot('id', backupId)
@@ -195,8 +206,17 @@ posOfflineVaultRouter.post('/:backupId/complete', async (req, res, next) => {
         .where({ id: backupId, restaurant_id: restaurantId, user_id: userId, status: 'UPLOADING' })
         .update({ status: 'READY', completed_at: completedAt });
       if (updated !== 1) throw new Error('La session de sauvegarde a changé avant sa publication.');
+      return { kind: 'ready' as const, completedAt };
     });
-    res.json({ backupId, status: 'READY', completedAt });
+    if (outcome.kind === 'not_found') {
+      res.status(404).json({ error: 'Session de sauvegarde introuvable.' });
+    } else if (outcome.kind === 'incomplete') {
+      res.status(409).json({ error: 'La sauvegarde est incomplète : certains fragments manquent.' });
+    } else if (outcome.kind === 'integrity') {
+      res.status(422).json({ error: 'Intégrité de la sauvegarde non vérifiée.' });
+    } else {
+      res.json({ backupId, status: 'READY', completedAt: outcome.completedAt });
+    }
   } catch (error) { next(error); }
 });
 
@@ -204,9 +224,11 @@ posOfflineVaultRouter.delete('/latest', async (req, res, next) => {
   try {
     const { restaurantId, userId } = scopeOf(req);
     await limit('delete', userId, 5, 60 * 60_000);
-    await getKnex()('pos_offline_vault_backups')
-      .where({ restaurant_id: restaurantId, user_id: userId })
-      .del();
+    await withTransaction(async trx => {
+      await trx('pos_offline_vault_backups')
+        .where({ restaurant_id: restaurantId, user_id: userId })
+        .del();
+    });
     res.json({ deleted: true });
   } catch (error) { next(error); }
 });
