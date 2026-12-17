@@ -156,17 +156,16 @@ async function wrapWithPassphrase(
 }
 
 function formatRecoveryCode(raw: Uint8Array): string {
-  const encoded = toBase64Url(raw).toUpperCase();
+  const encoded = Array.from(raw, (byte) => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
   return encoded.match(/.{1,4}/g)?.join('-') ?? encoded;
 }
 
 function parseRecoveryCode(code: string): Uint8Array {
-  const compact = code.replace(/-/g, '').trim().toLowerCase();
-  const raw = fromBase64Url(compact);
-  if (raw.length !== DEK_BYTES) {
+  const compact = code.replace(/-/g, '').trim();
+  if (!/^[0-9a-fA-F]{64}$/.test(compact)) {
     throw new Error('Code de secours invalide.');
   }
-  return raw;
+  return Uint8Array.from(compact.match(/.{2}/g)!, (byte) => Number.parseInt(byte, 16));
 }
 
 export async function createPosOfflineVault(
