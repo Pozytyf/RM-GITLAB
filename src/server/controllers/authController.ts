@@ -24,17 +24,6 @@ export function resolveSafeBaseUrl(req: Request): string {
     }
     return parsed.origin;
   }
-  if (process.env.VERCEL) {
-    const vercelHost = String(
-      process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL || '',
-    )
-      .trim()
-      .replace(/^https?:\/\//i, '')
-      .replace(/\/.*$/, '');
-    if (/^[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(vercelHost)) {
-      return `https://${vercelHost}`;
-    }
-  }
   if (process.env.RAILWAY_PUBLIC_DOMAIN) {
     const railwayHost = String(process.env.RAILWAY_PUBLIC_DOMAIN)
       .trim()
