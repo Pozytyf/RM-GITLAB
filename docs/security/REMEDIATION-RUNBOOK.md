@@ -45,6 +45,6 @@ The new workflow runs TypeScript checks, unit/security tests, a production build
 3. Confirm `pay_sim_*` tokens cannot settle payments.
 4. Confirm reservation deposits reject missing/wrong amount or currency.
 5. Confirm registration and WebSocket handshake limits return 429 under abuse.
-6. Inspect the CSP in both the Node-hosted app and Vercel static responses; validate Maps, fonts, payment redirects and PWA functionality.
+6. Inspect the CSP delivered by the Node.js application and any configured reverse proxy; validate Maps, fonts, payment redirects and PWA functionality.
 7. Confirm legacy-secret migration counts reach zero on a subsequent dry run.
 8. Review security events and provider webhooks; do not infer payment success from a browser redirect.
