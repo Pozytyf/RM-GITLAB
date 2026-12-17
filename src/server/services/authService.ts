@@ -1326,7 +1326,7 @@ export class AuthService extends BaseService<AuthRepository> {
       }
     }
 
-    const bootstrapSecretRequired = Boolean(
+    const bootstrapSecretRequired = isProductionLikeRuntime() || Boolean(
       process.env.SUPERADMIN_BOOTSTRAP_SECRET?.trim(),
     );
 
@@ -1421,6 +1421,9 @@ export class AuthService extends BaseService<AuthRepository> {
     }
 
     const expectedSecret = process.env.SUPERADMIN_BOOTSTRAP_SECRET?.trim();
+    if (isProductionLikeRuntime() && (!expectedSecret || expectedSecret.length < 32)) {
+      throw new AppError(503, 'Initialisation Super-Admin indisponible : secret serveur absent ou trop court.');
+    }
     if (expectedSecret) {
       const a = crypto.createHash('sha256').update(providedSecret).digest();
       const b = crypto.createHash('sha256').update(expectedSecret).digest();

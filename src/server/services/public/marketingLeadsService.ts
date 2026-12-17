@@ -1008,16 +1008,16 @@ export async function confirmPublicReservationDeposit(
     };
   }
 
-  if (confirmResult.currency && confirmResult.currency !== 'XOF') {
-    throw new AppError(400, 'Devise de paiement incohérente (XOF attendu).');
-  }
-
   const expectedAmount = Math.max(0, Math.round(Number(row.deposit_required_xof || 0)));
   if (
-    confirmResult.amountXof !== undefined &&
-    Math.round(confirmResult.amountXof) < expectedAmount
+    !Number.isFinite(expectedAmount) ||
+    expectedAmount <= 0 ||
+    confirmResult.currency !== 'XOF' ||
+    confirmResult.amountXof === undefined ||
+    !Number.isFinite(Number(confirmResult.amountXof)) ||
+    Math.round(Number(confirmResult.amountXof)) !== expectedAmount
   ) {
-    throw new AppError(400, 'Le montant confirmé par la passerelle est inférieur à l’acompte requis.');
+    throw new AppError(400, 'Confirmation de paiement invalide : montant exact et devise XOF obligatoires.');
   }
 
   const now = new Date().toISOString();

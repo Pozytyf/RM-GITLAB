@@ -22,7 +22,8 @@
     "test:unit": "for f in src/tests/*.test.ts; do echo Running $f; tsx --test \"$f\" || exit 1; done",
     "test:postgres-rls": "tsx --test src/tests/postgres-rls.integration.test.ts",
     "verify:staging": "tsx scripts/staging-load-verify.ts",
-    "verify:soak": "tsx scripts/production-soak-verify.ts"
+    "verify:soak": "tsx scripts/production-soak-verify.ts",
+    "security:reencrypt-secrets": "tsx src/server/scripts/reencryptHistoricalSecrets.ts"
   },
   "dependencies": {
     "@playwright/test": "^1.65.1",

@@ -1,6 +1,7 @@
 import type { Knex } from 'knex';
 import bcrypt from 'bcryptjs';
 import { runWithBypassRls, withTransaction } from '../knex.ts';
+import { isProductionLikeRuntime } from '../runtime.ts';
 
 /**
  * Seed initial idempotent via Knex (compatible PostgreSQL & SQLite) :
@@ -9,6 +10,9 @@ import { runWithBypassRls, withTransaction } from '../knex.ts';
  * stocks, fiches techniques, clients, réservations, formules, promos et avis.
  */
 export async function seedDatabaseIfEmpty(kx: Knex): Promise<void> {
+  if (isProductionLikeRuntime()) {
+    throw new Error('SECURITY: demo seed is disabled in production-like runtimes.');
+  }
   await runWithBypassRls(async () => {
     await withTransaction(async (trx) => {
       const insideCount = await trx('users')

@@ -116,69 +116,21 @@ function getBrowserLocalStorage(): Storage | null {
   return null;
 }
 
-function writeSnapshotFallback(snapshot: PosSnapshot): void {
-  const ls = getBrowserLocalStorage();
-  if (!ls) return;
-  try {
-    ls.setItem(`${LS_SNAPSHOT_PREFIX}${snapshot.restaurantId}`, JSON.stringify(snapshot));
-  } catch (err) {
-    console.warn('[POS Offline] Impossible de sauvegarder le snapshot dans localStorage:', err);
-  }
+function writeSnapshotFallback(_snapshot: PosSnapshot): void {
+  // Never persist POS snapshots in localStorage: it is synchronously readable
+  // by every same-origin script and is especially risky on shared cashier devices.
 }
 
 function readSnapshotFallback(restaurantId: string): PosSnapshot | null {
-  const mem = memorySnapshots.get(restaurantId);
-  if (mem) return mem;
-  const ls = getBrowserLocalStorage();
-  if (!ls) return null;
-  try {
-    const raw = ls.getItem(`${LS_SNAPSHOT_PREFIX}${restaurantId}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as PosSnapshot;
-    if (parsed && parsed.restaurantId === restaurantId) {
-      memorySnapshots.set(restaurantId, parsed);
-      return parsed;
-    }
-  } catch (err) {
-    console.warn('[POS Offline] Snapshot localStorage illisible:', err);
-  }
-  return null;
+  return memorySnapshots.get(restaurantId) ?? null;
 }
 
-function syncQueueFallbackToLocalStorage(restaurantId: string): void {
-  const ls = getBrowserLocalStorage();
-  if (!ls) return;
-  try {
-    const items = Array.from(memoryQueue.values()).filter(
-      (e) => e.restaurantId === restaurantId,
-    );
-    if (items.length === 0) {
-      ls.removeItem(`${LS_QUEUE_PREFIX}${restaurantId}`);
-    } else {
-      ls.setItem(`${LS_QUEUE_PREFIX}${restaurantId}`, JSON.stringify(items));
-    }
-  } catch (err) {
-    console.warn('[POS Offline] Impossible de sauvegarder la file dans localStorage:', err);
-  }
+function syncQueueFallbackToLocalStorage(_restaurantId: string): void {
+  // POS queues are never copied to localStorage; in-memory fallback is session-only.
 }
 
-function hydrateQueueFallbackFromLocalStorage(restaurantId: string): void {
-  const ls = getBrowserLocalStorage();
-  if (!ls) return;
-  try {
-    const raw = ls.getItem(`${LS_QUEUE_PREFIX}${restaurantId}`);
-    if (!raw) return;
-    const items = JSON.parse(raw) as OfflineQueueEntry[];
-    if (Array.isArray(items)) {
-      for (const item of items) {
-        if (item?.localId && item.restaurantId === restaurantId && !memoryQueue.has(item.localId)) {
-          memoryQueue.set(item.localId, item);
-        }
-      }
-    }
-  } catch (err) {
-    console.warn('[POS Offline] File localStorage illisible:', err);
-  }
+function hydrateQueueFallbackFromLocalStorage(_restaurantId: string): void {
+  // No plaintext queue is restored from localStorage.
 }
 
 function getIndexedDbFactory(customFactory?: IDBFactory): IDBFactory | null {

@@ -352,7 +352,9 @@ export function authorizeWebSocketOrigin(req: {
 }
 
 export function setupWebSocketServer(server: HttpServer): WebSocketServer {
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 });
+  const upgradeAttempts = new Map<string, number[]>();
+  const MAX_WS_UPGRADES_PER_IP_PER_MINUTE = 30;
 
   const heartbeatTimer = setInterval(() => {
     for (const meta of clients) {
@@ -388,6 +390,21 @@ export function setupWebSocketServer(server: HttpServer): WebSocketServer {
     if (pathname !== '/ws') {
       socket.destroy();
       return;
+    }
+    const clientIp = req.socket.remoteAddress || 'unknown';
+    const now = Date.now();
+    const recentAttempts = (upgradeAttempts.get(clientIp) || []).filter((time) => now - time < 60_000);
+    if (recentAttempts.length >= MAX_WS_UPGRADES_PER_IP_PER_MINUTE || clients.size >= 1000) {
+      socket.write('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    recentAttempts.push(now);
+    upgradeAttempts.set(clientIp, recentAttempts);
+    if (upgradeAttempts.size > 5000) {
+      for (const [ip, attempts] of upgradeAttempts) {
+        if (attempts.every((time) => now - time >= 60_000)) upgradeAttempts.delete(ip);
+      }
     }
     if (!authorizeWebSocketOrigin(req)) {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
