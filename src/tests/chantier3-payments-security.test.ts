@@ -131,7 +131,7 @@ test('1. Production forbids simulated payments and rejects pay_sim_* tokens', as
     },
   );
 
-  await withTempEnv({ JWT_SECRET: 'b'.repeat(32) }, async () => {
+  await withTempEnv({ JWT_SECRET: 'b'.repeat(64) }, async () => {
     await initTestDatabase(':memory:');
     try {
       const app = createExpressApp();
