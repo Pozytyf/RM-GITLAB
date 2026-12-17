@@ -8,6 +8,7 @@ import {
 } from '../auth.ts';
 import { restaurantController } from '../controllers/restaurantController.ts';
 import { operationsController } from '../controllers/operationsController.ts';
+import { posOfflineVaultRouter } from './posOfflineVault.ts';
 import { validateBody, validateQuery } from '../validation/validate.ts';
 import {
   adjustLoyaltySchema,
@@ -114,6 +115,7 @@ import {
 export const restaurantRouter = Router();
 
 restaurantRouter.use(requireAuth, requireActiveRestaurant, bindTenantRlsScope);
+restaurantRouter.use('/pos-offline-vault', posOfflineVaultRouter);
 
 // 1. OWNER / MANAGEMENT DASHBOARD
 restaurantRouter.get(

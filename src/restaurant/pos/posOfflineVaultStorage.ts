@@ -1,6 +1,7 @@
 import {
   decryptPosOfflineRecord,
   encryptPosOfflineRecord,
+  isPosOfflineVaultUnlocked,
   type PosOfflineKeyEnvelopes,
 } from './posOfflineCrypto';
 import type {
@@ -253,5 +254,147 @@ export async function purgeEncryptedPosOfflineStorage(scope: string, restaurantI
     rows.filter(row => row.scope === scope).forEach(row => q.delete(row.recordId));
     tx.objectStore(VAULTS).delete(scope);
     await transactionDone(tx);
+  } finally { db.close(); }
+}
+
+
+export interface EncryptedPosOfflineVaultBackup {
+  formatVersion: 1;
+  scope: string;
+  restaurantId: string;
+  exportedAt: string;
+  envelopes: PosOfflineKeyEnvelopes;
+  snapshots: EncryptedRow[];
+  queue: EncryptedRow[];
+}
+
+/** Export only authenticated ciphertext and wrapped key envelopes. */
+export async function exportEncryptedPosOfflineVault(
+  scope: string,
+  restaurantId: string,
+): Promise<EncryptedPosOfflineVaultBackup> {
+  if (!isPosOfflineVaultUnlocked(scope)) throw new Error('Déverrouillez le coffre avant la sauvegarde.');
+  const envelopes = await getPosOfflineKeyEnvelopes(scope);
+  if (!envelopes) throw new Error('Enveloppes de clé du coffre introuvables.');
+  const db = await openDb();
+  try {
+    const tx = db.transaction([SNAPSHOTS, QUEUE], 'readonly');
+    const snapshotRow = await requestValue<EncryptedRow | undefined>(
+      tx.objectStore(SNAPSHOTS).get(`${scope}::${restaurantId}`),
+    );
+    const queueRows = await requestValue<EncryptedRow[]>(
+      tx.objectStore(QUEUE).index(QUEUE_INDEX).getAll(restaurantId),
+    );
+    const snapshots = snapshotRow ? [snapshotRow] : [];
+    const queue = queueRows.filter(row => row.scope === scope && row.restaurantId === restaurantId);
+    if (snapshots.length > 1 || queue.length > 5000) throw new Error('Le coffre dépasse les limites de sauvegarde.');
+    for (const row of snapshots) {
+      const value = await decryptPosOfflineRecord<PosSnapshot>(scope, 'snapshots', row);
+      if (value.restaurantId !== restaurantId) throw new Error('Le snapshot ne correspond pas au restaurant.');
+    }
+    for (const row of queue) {
+      const value = await decryptPosOfflineRecord<OfflineQueueEntry>(scope, 'queue', row);
+      if (value.restaurantId !== restaurantId) throw new Error('Une commande ne correspond pas au restaurant.');
+    }
+    return { formatVersion: 1, scope, restaurantId, exportedAt: new Date().toISOString(), envelopes, snapshots, queue };
+  } finally { db.close(); }
+}
+
+/** Refuse remote restore when this browser still contains a legacy plaintext cache. */
+export async function assertNoLegacyPosOfflineDataForRemoteRestore(
+  restaurantId: string,
+): Promise<void> {
+  const legacyFactory = factory();
+  const legacy = await new Promise<IDBDatabase | null>((resolve, reject) => {
+    let createdDuringCheck = false;
+    const req = legacyFactory.open('restomax_pos_offline', 1);
+    req.onupgradeneeded = () => {
+      createdDuringCheck = true;
+      req.transaction?.abort();
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => {
+      if (createdDuringCheck) resolve(null);
+      else reject(req.error || new Error('Vérification du cache POS historique impossible.'));
+    };
+  });
+  if (!legacy) return;
+  try {
+    let hasSnapshot = false;
+    let hasQueue = false;
+    if (legacy.objectStoreNames.contains('snapshots')) {
+      const tx = legacy.transaction('snapshots', 'readonly');
+      hasSnapshot = Boolean(await requestValue<PosSnapshot | undefined>(
+        tx.objectStore('snapshots').get(restaurantId),
+      ));
+    }
+    if (legacy.objectStoreNames.contains('queue')) {
+      const tx = legacy.transaction('queue', 'readonly');
+      const store = tx.objectStore('queue');
+      if (store.indexNames.contains(QUEUE_INDEX)) {
+        const rows = await requestValue<OfflineQueueEntry[]>(
+          store.index(QUEUE_INDEX).getAll(restaurantId),
+        );
+        hasQueue = rows.length > 0;
+      }
+    }
+    if (hasSnapshot || hasQueue) {
+      throw new Error('Cet appareil contient encore un ancien cache POS local. Ouvrez d’abord le coffre local et synchronisez ses commandes avant de restaurer une sauvegarde distante.');
+    }
+  } finally { legacy.close(); }
+}
+
+/** Validate the entire remote bundle before replacing any local encrypted rows. */
+export async function importEncryptedPosOfflineVault(
+  bundle: EncryptedPosOfflineVaultBackup,
+  scope: string,
+  restaurantId: string,
+  envelopes: PosOfflineKeyEnvelopes,
+): Promise<void> {
+  if (!isPosOfflineVaultUnlocked(scope)) throw new Error('Le coffre doit être déverrouillé avant la restauration.');
+  if (bundle.formatVersion !== 1 || bundle.scope !== scope || bundle.restaurantId !== restaurantId ||
+      !Array.isArray(bundle.snapshots) || !Array.isArray(bundle.queue) ||
+      bundle.snapshots.length > 1 || bundle.queue.length > 5000) {
+    throw new Error('La sauvegarde ne correspond pas à ce profil POS ou à ce format.');
+  }
+  const expectedSnapshotId = `${scope}::${restaurantId}`;
+  for (const row of bundle.snapshots) {
+    if (row.recordId !== expectedSnapshotId || row.scope !== scope || row.store !== 'snapshots' || row.restaurantId !== restaurantId) {
+      throw new Error('Snapshot de sauvegarde hors périmètre.');
+    }
+    const value = await decryptPosOfflineRecord<PosSnapshot>(scope, 'snapshots', row);
+    if (value.restaurantId !== restaurantId) throw new Error('Snapshot restauré invalide.');
+  }
+  const seen = new Set<string>();
+  for (const row of bundle.queue) {
+    if (row.scope !== scope || row.store !== 'queue' || row.restaurantId !== restaurantId ||
+        !row.recordId.startsWith(`${scope}::`)) {
+      throw new Error('Commande de sauvegarde hors périmètre.');
+    }
+    const value = await decryptPosOfflineRecord<OfflineQueueEntry>(scope, 'queue', row);
+    if (value.restaurantId !== restaurantId || row.recordId !== `${scope}::${value.localId}` || seen.has(value.localId)) {
+      throw new Error('Commande restaurée invalide ou dupliquée.');
+    }
+    seen.add(value.localId);
+  }
+
+  const db = await openDb();
+  try {
+    const checkTx = db.transaction([SNAPSHOTS, QUEUE], 'readonly');
+    const existingSnapshot = await requestValue<EncryptedRow | undefined>(
+      checkTx.objectStore(SNAPSHOTS).get(expectedSnapshotId),
+    );
+    const existingQueue = await requestValue<EncryptedRow[]>(
+      checkTx.objectStore(QUEUE).index(QUEUE_INDEX).getAll(restaurantId),
+    );
+    if (existingSnapshot || existingQueue.some(row => row.scope === scope)) {
+      throw new Error('Ce profil contient déjà des données POS chiffrées. Synchronisez-les ou choisissez un profil local vide avant la restauration distante.');
+    }
+    const tx = db.transaction([VAULTS, SNAPSHOTS, QUEUE], 'readwrite');
+    const done = transactionDone(tx);
+    if (bundle.snapshots.length) tx.objectStore(SNAPSHOTS).put(bundle.snapshots[0]);
+    bundle.queue.forEach(row => tx.objectStore(QUEUE).put(row));
+    tx.objectStore(VAULTS).put({ scope, envelopes, updatedAt: new Date().toISOString() } satisfies VaultRow);
+    await done;
   } finally { db.close(); }
 }

@@ -32,6 +32,7 @@ import {
 import { syncOfflinePosQueue } from './posOfflineSync';
 import { PosOfflineVaultGate } from './PosOfflineVaultGate';
 import { isPosOfflineVaultUnlocked, lockPosOfflineVault } from './posOfflineCrypto';
+import { backupPosOfflineVaultRemotely } from './posOfflineVaultBackup';
 import { attachPaymentToOfflineOrder, listOfflineQueue, loadPosSnapshot, putOfflineQueueEntry, removeOfflineQueueEntry, resetOfflineQueueEntryToPending, savePosSnapshot } from './posOfflineVaultStorage';
 import type {
   CustomerProfile,
@@ -54,6 +55,7 @@ export function PosPage() {
   const restaurantId = user?.restaurantId || 'default';
   const vaultScope = `${restaurantId}:${user?.id || 'unknown-user'}`;
   const [unlockedScope, setUnlockedScope] = useState<string | null>(null);
+  const [backupBusy, setBackupBusy] = useState(false);
   const vaultUnlocked = unlockedScope === vaultScope && isPosOfflineVaultUnlocked(vaultScope);
   useEffect(() => { lockPosOfflineVault(); return () => lockPosOfflineVault(); }, [vaultScope]);
 
@@ -236,6 +238,19 @@ export function PosPage() {
     },
     [fetchOnlineData, notify, refreshQueue, restaurantId, t, vaultScope, vaultUnlocked],
   );
+
+  const handleVaultBackup = useCallback(async () => {
+    setBackupBusy(true);
+    try {
+      const result = await backupPosOfflineVaultRemotely(vaultScope, restaurantId);
+      const sizeMb = (result.totalBytes / (1024 * 1024)).toFixed(2);
+      notify(`Sauvegarde chiffrée confirmée sur le serveur (${sizeMb} Mio).`, 'success');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'La sauvegarde chiffrée a échoué.', 'error');
+    } finally {
+      setBackupBusy(false);
+    }
+  }, [notify, restaurantId, vaultScope]);
 
   const loadData = useCallback(async () => {
     if (!vaultUnlocked) return;
@@ -1074,7 +1089,8 @@ export function PosPage() {
   if (!vaultUnlocked) return <RestaurantLayout title={t('pos.title')}><PosOfflineVaultGate scope={vaultScope} restaurantId={restaurantId} onUnlocked={() => setUnlockedScope(vaultScope)} /></RestaurantLayout>;
   return (
     <RestaurantLayout title={t('pos.title')} onRealtimeEvent={loadData}>
-      <div className="flex justify-end -mb-3">
+      <div className="flex flex-wrap justify-end gap-2 -mb-3">
+        <button type="button" data-testid="pos-vault-backup" disabled={backupBusy} onClick={() => void handleVaultBackup()} className="rounded-lg bg-[#0D9488] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">{backupBusy ? 'Sauvegarde…' : 'Sauvegarder le coffre en ligne'}</button>
         <button type="button" data-testid="pos-vault-lock" onClick={() => { lockPosOfflineVault(); setUnlockedScope(null); }} className="rounded-lg border border-[var(--rm-border)] px-3 py-1.5 text-xs font-semibold text-[var(--rm-ink-muted)] hover:text-[var(--rm-ink)]">Verrouiller le coffre</button>
       </div>
       <PosRegisterPanel

@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import {
   createPosOfflineVault,
   lockPosOfflineVault,
+  recoverPosOfflineVault,
   unlockPosOfflineVault,
 } from '../restaurant/pos/posOfflineCrypto.ts';
 import {
+  exportEncryptedPosOfflineVault,
+  importEncryptedPosOfflineVault,
   listOfflineQueue,
   loadPosSnapshot,
   putOfflineQueueEntry,
@@ -48,7 +51,7 @@ function createMockIdbFactory(): { factory: IDBFactory; rows: Map<string, { keyP
                   return request(() => {
                     const key = String(value[store.keyPath]);
                     store.rows.set(key, structuredClone(value));
-                    queueMicrotask(() => (tx.oncomplete as (() => void) | null)?.());
+                    setTimeout(() => (tx.oncomplete as (() => void) | null)?.(), 0);
                     return key;
                   });
                 },
@@ -142,6 +145,26 @@ test('POS IndexedDB vault encrypts snapshots and queue, and isolates user scopes
     await unlockPosOfflineVault(scopeA, 'phrase secrète suffisamment longue A', setupA.envelopes);
     const stillIsolated = await loadPosSnapshot('restaurant-vault-test', scopeA);
     assert.equal(stillIsolated?.items[0].name, 'Plat confidentiel');
+
+    const remoteBundle = await exportEncryptedPosOfflineVault(scopeA, 'restaurant-vault-test');
+    assert.equal(remoteBundle.queue.length, 1);
+    assert.equal(JSON.stringify(remoteBundle).includes('Plat confidentiel'), false);
+    lockPosOfflineVault();
+
+    // Simulate a clean second device: only the opaque remote bundle and recovery code cross devices.
+    const secondDevice = createMockIdbFactory();
+    Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: secondDevice.factory });
+    const rotated = await recoverPosOfflineVault(
+      scopeA,
+      setupA.recoveryCode,
+      remoteBundle.envelopes,
+      'phrase secrète renouvelée sur appareil B',
+    );
+    await importEncryptedPosOfflineVault(remoteBundle, scopeA, 'restaurant-vault-test', rotated);
+    const restoredSnapshot = await loadPosSnapshot('restaurant-vault-test', scopeA);
+    const restoredQueue = await listOfflineQueue('restaurant-vault-test', scopeA);
+    assert.equal(restoredSnapshot?.items[0].name, 'Plat confidentiel');
+    assert.equal(restoredQueue[0].localId, 'vault-queue-a');
   } finally {
     lockPosOfflineVault();
     if (previous) Object.defineProperty(globalThis, 'indexedDB', previous);

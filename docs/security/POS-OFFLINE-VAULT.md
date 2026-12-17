@@ -14,7 +14,7 @@ Le module `src/restaurant/pos/posOfflineCrypto.ts` fournit les primitives crypto
 
 La migration de l’ancienne base `restomax_pos_offline` copie les snapshots et la file dans le nouveau stockage, relit et vérifie les données déchiffrées, puis supprime uniquement les anciennes lignes du restaurant concerné. L’ancien format ne distinguait pas les opérateurs : la file historique est donc rattachée au profil qui effectue le premier déverrouillage. Vérifiez ce profil avant la migration. Si une copie ou une vérification échoue, la migration s’arrête et les lignes historiques ne sont pas supprimées.
 
-## Contrat de persistance à appliquer à l'intégration
+## Règles de persistance, sauvegarde distante et restauration multi-appareils
 
 1. Persister uniquement `PosOfflineKeyEnvelopes` et les métadonnées KDF ; jamais la phrase secrète, le code de secours ou la DEK.
 2. Le module `posOfflineVaultStorage.ts` stocke les enveloppes chiffrées dans les stores `snapshots` et `queue` de la base dédiée `restomax_pos_offline_vault`.
@@ -22,13 +22,18 @@ La migration de l’ancienne base `restomax_pos_offline` copie les snapshots et 
 4. Le code de secours doit être montré une seule fois à l'enrôlement ; demander une confirmation de copie avant de terminer. Ne pas l'envoyer au serveur, aux logs ou à l'analytics.
 5. L'enrôlement, le déverrouillage et la récupération sont des parcours explicites dans `PosOfflineVaultGate`. Le coffre est verrouillable manuellement et verrouillé au changement de scope ou au démontage de l'écran POS.
 6. Migration IndexedDB : détecter les anciennes données en clair, ne jamais les supprimer avant qu'une copie chiffrée soit écrite et relue avec succès. En cas d'échec, rollback et conserver l'ancienne donnée avec un avertissement bloquant.
-7. Sauvegarde distante : ajouter une API authentifiée qui accepte uniquement des blobs chiffrés, avec tenant/user/device binding, limites de taille, TTL, idempotence, anti-rejeu, audit et suppression après synchronisation métier. Le serveur ne doit jamais recevoir le secret de récupération.
-8. Récupération sur nouvel appareil : restaurer le blob opaque, puis déverrouiller avec le code de secours et créer une nouvelle enveloppe phrase secrète.
-9. Récupération administrateur : sans clé d'escrow organisationnelle, l'administrateur peut autoriser un ré-enrôlement mais ne peut pas déchiffrer une sauvegarde. Une récupération administrateur du contenu exige une clé privée d'escrow sous KMS et contrôle multi-administrateurs ; ce dépôt ne met pas en place cet escrow.
+- Le bouton **Sauvegarder le coffre en ligne** exporte les enveloppes et enregistrements déjà chiffrés, puis les envoie par fragments de 256 Kio. Le contenu est limité à 16 Mio par sauvegarde ; le client calcule un SHA-256 vérifié par le serveur avant publication.
+- API authentifiée sous `/api/restaurant/pos-offline-vault`, permission `pos:use`, isolation tenant par RLS et utilisateur par filtre applicatif. Le serveur ne reçoit ni phrase secrète, ni code de secours, ni DEK en clair.
+- Les fragments sont idempotents : réenvoyer un fragment identique est accepté ; un fragment différent au même index est refusé. Une sauvegarde incomplète n'est jamais proposée à la restauration. La nouvelle sauvegarde ne remplace l'ancienne qu'après vérification de son intégrité.
+- La migration `202612170101_pos_offline_vault_backups` crée les tables de sauvegarde et applique une politique RLS tenant sur PostgreSQL. Les endpoints imposent aussi le couple utilisateur/restaurant dans chaque requête.
+- Une seule sauvegarde complète est conservée par utilisateur et restaurant. Les sessions d'envoi inachevées de plus de 24 heures sont nettoyées lors du prochain démarrage d'envoi.
+- Sur un nouvel appareil, se connecter au même compte utilisateur et au même restaurant, choisir **Restaurer une sauvegarde depuis un autre appareil**, saisir le code de secours et définir une nouvelle phrase secrète. Le client vérifie le hash, déchiffre et authentifie chaque enregistrement avant de remplacer le stockage local.
+- La restauration conserve le même code de secours ; conserver ce code en lieu sûr. Effectuer une nouvelle sauvegarde après toute rotation de phrase secrète afin de mettre à jour l'enveloppe distante.
+- Récupération administrateur : sans clé d'escrow organisationnelle, l'administrateur ne peut pas déchiffrer une sauvegarde. Une récupération administrateur du contenu exige une clé privée d'escrow sous KMS et contrôle multi-administrateurs ; ce dépôt ne met pas en place cet escrow.
 
 ## Limites
 
-- Aucune sauvegarde distante opaque n'est encore implémentée : le code de secours ne suffit pas à lui seul à restaurer un coffre sur un nouvel appareil sans disposer aussi des enveloppes de clé sauvegardées.
+- La sauvegarde distante est déclenchée manuellement depuis le POS ; elle n'est pas automatique après chaque commande ni après chaque synchronisation. Effectuer une sauvegarde après les opérations importantes et avant de changer d'appareil.
 - Si l'appareil est détruit avant que les commandes locales non synchronisées ne soient synchronisées, ces commandes sont perdues.
 - PBKDF2 est choisi pour sa disponibilité WebCrypto large ; les performances doivent être mesurées sur les terminaux POS ciblés.
 - Le chiffrement navigateur ne protège pas contre un poste déjà compromis par un script exécuté dans la même origine pendant que le coffre est déverrouillé.
