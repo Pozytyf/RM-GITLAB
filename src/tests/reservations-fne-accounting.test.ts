@@ -463,7 +463,7 @@ test('4. Combo POST/PATCH preserves description, imageUrl, isDailySpecial, and a
   assert.equal(patched.active, true);
 });
 
-test('5. Public reservation online deposit checkout, token guard, sandbox confirmation & webhook', async () => {
+test('5. Reservation deposit confirmation requires exact amount/currency; webhook settles safely', async () => {
   const login = await req('/api/auth/login', {
     method: 'POST',
     body: { email: 'proprietaire@lesillage.ci', password: 'RestoMax2026!' },
@@ -541,7 +541,7 @@ test('5. Public reservation online deposit checkout, token guard, sandbox confir
   );
   assert.equal(wrongTokConfirm.status, 401);
 
-  // Valid sandbox confirmation marks reservation CONFIRMED + PAID
+  // A simulated session has no independently verified amount/currency and must not settle the deposit.
   const confirmRes = await req(
     `/api/public/reservations/${reservationId}/confirm-deposit`,
     {
@@ -549,23 +549,21 @@ test('5. Public reservation online deposit checkout, token guard, sandbox confir
       body: { reservationToken },
     },
   );
-  assert.equal(confirmRes.status, 200);
-  assert.equal(confirmRes.data.status, 'PAID');
-  assert.equal(confirmRes.data.completed, true);
-  const confirmedRow = confirmRes.data.reservation as {
-    status: string;
-    depositPaidXof: number;
-    depositStatus: string;
-  };
-  assert.equal(confirmedRow.status, 'CONFIRMED');
-  assert.equal(confirmedRow.depositPaidXof, 5000);
-  assert.equal(confirmedRow.depositStatus, 'PAID');
+  assert.equal(confirmRes.status, 400);
+  assert.match(String(confirmRes.data.error), /montant exact et devise XOF/i);
+  const stillPending = await getKnex()('reservations')
+    .select('status', 'deposit_paid_xof', 'deposit_status')
+    .where('id', reservationId)
+    .first() as { status: string; deposit_paid_xof: number; deposit_status: string };
+  assert.equal(stillPending.status, 'PENDING');
+  assert.equal(Number(stillPending.deposit_paid_xof), 0);
+  assert.equal(stillPending.deposit_status, 'PENDING');
 
   const statusCheck = await req(
     `/api/public/reservations/${reservationId}/status?token=${encodeURIComponent(reservationToken)}`,
   );
   assert.equal(statusCheck.status, 200);
-  assert.equal((statusCheck.data.reservation as { depositStatus: string }).depositStatus, 'PAID');
+  assert.equal((statusCheck.data.reservation as { depositStatus: string }).depositStatus, 'PENDING');
 
   // 2) Second checkout settled via universal payment webhook
   const checkout2 = await req('/api/public/reservations/checkout', {
