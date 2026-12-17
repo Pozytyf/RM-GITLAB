@@ -130,9 +130,55 @@ async function getEncryptedQueue(scope: string, restaurantId: string): Promise<O
   } finally { db.close(); }
 }
 
+function getLegacyPosLocalStorage(): Storage | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function migrateLegacyPosOfflineData(scope: string, restaurantId: string): Promise<{ migratedSnapshots: number; migratedQueue: number }> {
-  // Read the legacy plaintext database, copy and verify every encrypted record,
-  // then remove only this restaurant's plaintext rows. Any failure preserves legacy data.
+  // Read both historical persistence paths. Older clients could fall back to
+  // localStorage when IndexedDB was unavailable, so disabling that fallback
+  // alone would leave plaintext orders behind on the device.
+  const legacyStorage = getLegacyPosLocalStorage();
+  const legacySnapshotKey = `restomax_pos_snapshot_v1:${restaurantId}`;
+  const legacyQueueKey = `restomax_pos_queue_v1:${restaurantId}`;
+  let localSnapshot: PosSnapshot | undefined;
+  let localQueue: OfflineQueueEntry[] = [];
+
+  if (legacyStorage) {
+    const rawSnapshot = legacyStorage.getItem(legacySnapshotKey);
+    if (rawSnapshot !== null) {
+      try {
+        localSnapshot = JSON.parse(rawSnapshot) as PosSnapshot;
+      } catch {
+        throw new Error('Le snapshot POS historique localStorage est illisible ; il est conservé sans suppression.');
+      }
+      if (!localSnapshot || localSnapshot.restaurantId !== restaurantId) {
+        throw new Error('Le snapshot POS historique localStorage ne correspond pas au restaurant ; il est conservé.');
+      }
+    }
+
+    const rawQueue = legacyStorage.getItem(legacyQueueKey);
+    if (rawQueue !== null) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawQueue);
+      } catch {
+        throw new Error('La file POS historique localStorage est illisible ; elle est conservée sans suppression.');
+      }
+      if (!Array.isArray(parsed) || parsed.some((entry) =>
+        !entry || typeof entry.localId !== 'string' || !entry.localId ||
+        entry.restaurantId !== restaurantId,
+      )) {
+        throw new Error('La file POS historique localStorage contient des entrées invalides ; elle est conservée.');
+      }
+      localQueue = parsed as OfflineQueueEntry[];
+    }
+  }
+
   const legacyFactory = factory();
   const legacy = await new Promise<IDBDatabase | null>((resolve, reject) => {
     let createdDuringMigration = false;
@@ -148,53 +194,94 @@ export async function migrateLegacyPosOfflineData(scope: string, restaurantId: s
       req.transaction?.abort();
     };
   });
-  if (!legacy) return { migratedSnapshots: 0, migratedQueue: 0 };
 
   let snapshot: PosSnapshot | undefined;
-  let queue: OfflineQueueEntry[] = [];
-  try {
-    const names = Array.from(legacy.objectStoreNames);
-    if (names.includes('snapshots')) {
-      const tx = legacy.transaction('snapshots', 'readonly');
-      snapshot = await requestValue<PosSnapshot | undefined>(tx.objectStore('snapshots').get(restaurantId));
+  let indexedDbQueue: OfflineQueueEntry[] = [];
+  if (legacy) {
+    try {
+      const names = Array.from(legacy.objectStoreNames);
+      if (names.includes('snapshots')) {
+        const tx = legacy.transaction('snapshots', 'readonly');
+        snapshot = await requestValue<PosSnapshot | undefined>(tx.objectStore('snapshots').get(restaurantId));
+      }
+      if (names.includes('queue')) {
+        const tx = legacy.transaction('queue', 'readonly');
+        const store = tx.objectStore('queue');
+        if (!store.indexNames.contains(QUEUE_INDEX)) {
+          throw new Error('Le format de la file POS historique est inconnu ; les données sont conservées.');
+        }
+        indexedDbQueue = await requestValue<OfflineQueueEntry[]>(store.index(QUEUE_INDEX).getAll(restaurantId));
+      }
+    } finally {
+      legacy.close();
     }
-    if (names.includes('queue')) {
-      const tx = legacy.transaction('queue', 'readonly');
-      queue = await requestValue<OfflineQueueEntry[]>(tx.objectStore('queue').index('byRestaurant').getAll(restaurantId));
+  }
+
+  if (snapshot && localSnapshot && JSON.stringify(snapshot) !== JSON.stringify(localSnapshot)) {
+    throw new Error('Deux snapshots POS historiques différents ont été trouvés. Aucune donnée n’a été supprimée ; contactez le support avant migration.');
+  }
+  snapshot = snapshot ?? localSnapshot;
+
+  const queueById = new Map<string, OfflineQueueEntry>();
+  for (const entry of [...indexedDbQueue, ...localQueue]) {
+    const existing = queueById.get(entry.localId);
+    if (existing && JSON.stringify(existing) !== JSON.stringify(entry)) {
+      throw new Error('Deux versions différentes d’une commande POS historique ont été trouvées. Aucune donnée n’a été supprimée.');
     }
-  } finally { legacy.close(); }
+    queueById.set(entry.localId, entry);
+  }
+  const queue = Array.from(queueById.values());
 
   if (!snapshot && queue.length === 0) return { migratedSnapshots: 0, migratedQueue: 0 };
 
+  // Write and read back every encrypted record before removing either plaintext source.
   if (snapshot) {
     await putEncrypted(scope, 'snapshots', `${scope}::${restaurantId}`, restaurantId, snapshot);
     const check = await getEncrypted<PosSnapshot>(scope, 'snapshots', `${scope}::${restaurantId}`);
-    if (!check || check.updatedAt !== snapshot.updatedAt) throw new Error('Vérification du cache menu chiffré échouée ; les données historiques sont conservées.');
+    if (!check || JSON.stringify(check) !== JSON.stringify(snapshot)) {
+      throw new Error('Vérification du cache menu chiffré échouée ; les données historiques sont conservées.');
+    }
   }
   for (const entry of queue) {
     await putEncrypted(scope, 'queue', `${scope}::${entry.localId}`, restaurantId, entry);
     const check = await getEncrypted<OfflineQueueEntry>(scope, 'queue', `${scope}::${entry.localId}`);
-    if (!check || check.localId !== entry.localId) throw new Error('Vérification de la file POS chiffrée échouée ; les données historiques sont conservées.');
+    if (!check || JSON.stringify(check) !== JSON.stringify(entry)) {
+      throw new Error('Vérification de la file POS chiffrée échouée ; les données historiques sont conservées.');
+    }
   }
 
-  const legacyAgain = await new Promise<IDBDatabase>((resolve, reject) => {
-    const req = legacyFactory.open('restomax_pos_offline', 1);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error('Réouverture du cache historique impossible.'));
-  });
-  try {
-    const stores = ['snapshots', 'queue'].filter(name => legacyAgain.objectStoreNames.contains(name));
-    if (stores.length) {
-      const tx = legacyAgain.transaction(stores, 'readwrite');
-      if (stores.includes('snapshots')) tx.objectStore('snapshots').delete(restaurantId);
-      if (stores.includes('queue')) {
-        const q = tx.objectStore('queue');
-        const rows = await requestValue<OfflineQueueEntry[]>(q.index('byRestaurant').getAll(restaurantId));
-        rows.forEach(entry => q.delete(entry.localId));
+  // Remove legacy localStorage values only after verified encrypted copies exist.
+  if (legacyStorage) {
+    if (localSnapshot) legacyStorage.removeItem(legacySnapshotKey);
+    if (localQueue.length > 0) legacyStorage.removeItem(legacyQueueKey);
+  }
+
+  // Delete only this restaurant's rows from the legacy IndexedDB, after verification.
+  if (legacy) {
+    const legacyAgain = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = legacyFactory.open('restomax_pos_offline', 1);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error('Réouverture du cache historique impossible.'));
+    });
+    try {
+      const stores = ['snapshots', 'queue'].filter(name => legacyAgain.objectStoreNames.contains(name));
+      if (stores.length) {
+        const tx = legacyAgain.transaction(stores, 'readwrite');
+        if (stores.includes('snapshots')) tx.objectStore('snapshots').delete(restaurantId);
+        if (stores.includes('queue')) {
+          const q = legacyAgain.transaction ? tx.objectStore('queue') : null;
+          if (q) {
+            const rows = await requestValue<OfflineQueueEntry[]>(q.index(QUEUE_INDEX).getAll(restaurantId));
+            rows.forEach(entry => q.delete(entry.localId));
+          }
+        }
+        await transactionDone(tx);
       }
-      await transactionDone(tx);
+    } finally {
+      legacyAgain.close();
     }
-  } finally { legacyAgain.close(); }
+  }
+
   return { migratedSnapshots: snapshot ? 1 : 0, migratedQueue: queue.length };
 }
 
