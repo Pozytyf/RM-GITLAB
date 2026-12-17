@@ -38,6 +38,20 @@ jobs:
           path: package-lock.json
           if-no-files-found: error
 
+      - name: Commit refreshed dependency lockfile
+        continue-on-error: true
+        env:
+          GITHUB_HEAD_REF: ${{ github.head_ref }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet -- package-lock.json; then
+            git add package-lock.json
+            git commit -m "deps: refresh lockfile for patched glob and minimatch"
+            git push origin "HEAD:refs/heads/${GITHUB_HEAD_REF}"
+          fi
+
+
       - name: Install locked dependencies
         run: npm ci
       - name: Platform provider residue scan
