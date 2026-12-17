@@ -153,9 +153,8 @@ export function buildPostgresKnexConfig(connectionUrl?: string): Knex.Config {
   const rawUrl = resolvePostgresConnectionUrl(connectionUrl);
   const useSsl = shouldEnablePostgresSsl(rawUrl);
 
-  const isVercel = Boolean(process.env.VERCEL);
-  const defaultMin = isVercel ? 0 : 2;
-  const defaultMax = isVercel ? 3 : 15;
+  const defaultMin = 2;
+  const defaultMax = 15;
   const parsedMin = Number(process.env.DB_POOL_MIN ?? defaultMin);
   const parsedMax = Number(process.env.DB_POOL_MAX ?? defaultMax);
   const poolMin = Number.isFinite(parsedMin) && parsedMin >= 0 ? parsedMin : defaultMin;
