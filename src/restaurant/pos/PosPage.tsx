@@ -25,18 +25,14 @@ import {
   type ReceiptState,
 } from './posTypes';
 import {
-  attachPaymentToOfflineOrder,
-  listOfflineQueue,
-  loadPosSnapshot,
-  putOfflineQueueEntry,
-  removeOfflineQueueEntry,
-  resetOfflineQueueEntryToPending,
-  savePosSnapshot,
   type OfflineCreateOrderEntry,
   type OfflinePayOrderEntry,
   type OfflineQueueEntry,
 } from './posOfflineDb';
 import { syncOfflinePosQueue } from './posOfflineSync';
+import { PosOfflineVaultGate } from './PosOfflineVaultGate';
+import { isPosOfflineVaultUnlocked, lockPosOfflineVault } from './posOfflineCrypto';
+import { attachPaymentToOfflineOrder, listOfflineQueue, loadPosSnapshot, putOfflineQueueEntry, removeOfflineQueueEntry, resetOfflineQueueEntryToPending, savePosSnapshot } from './posOfflineVaultStorage';
 import type {
   CustomerProfile,
   DiningTable,
@@ -56,6 +52,10 @@ export function PosPage() {
   const { notify } = useToast();
   const { user, can } = useAuth();
   const restaurantId = user?.restaurantId || 'default';
+  const vaultScope = `${restaurantId}:${user?.id || 'unknown-user'}`;
+  const [unlockedScope, setUnlockedScope] = useState<string | null>(null);
+  const vaultUnlocked = unlockedScope === vaultScope && isPosOfflineVaultUnlocked(vaultScope);
+  useEffect(() => { lockPosOfflineVault(); return () => lockPosOfflineVault(); }, [vaultScope]);
 
   const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [items, setItems] = useState<MenuItem[]>([]);
@@ -124,10 +124,10 @@ export function PosPage() {
   const handledOrderIdRef = useRef<string | null>(null);
 
   const refreshQueue = useCallback(async () => {
-    const entries = await listOfflineQueue(restaurantId);
+    const entries = await listOfflineQueue(restaurantId, vaultScope);
     setOfflineQueue(entries);
     return entries;
-  }, [restaurantId]);
+  }, [restaurantId, vaultScope]);
 
   const fetchOnlineData = useCallback(async () => {
     const [m, tRes, o, cRes, regRes, custRes, callsRes] = await Promise.all([
@@ -185,24 +185,24 @@ export function PosPage() {
     wasOnlineRef.current = true;
     setCachedAt(now);
 
-    await savePosSnapshot({
+    if (vaultUnlocked) await savePosSnapshot({
       restaurantId,
       categories: m.categories,
       items: availableItems,
       tables: tRes.tables,
       openOrders: activeOrders,
       updatedAt: now,
-    });
-  }, [can, restaurantId]);
+    }, vaultScope);
+  }, [can, restaurantId, vaultScope, vaultUnlocked]);
 
   const runSync = useCallback(
     async (includeFailed = false) => {
-      if (syncingRef.current) return;
+      if (!vaultUnlocked || syncingRef.current) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         return;
       }
 
-      const currentQueue = await listOfflineQueue(restaurantId);
+      const currentQueue = await listOfflineQueue(restaurantId, vaultScope);
       const hasWork = currentQueue.some(
         (entry) => includeFailed || entry.status === 'PENDING',
       );
@@ -211,7 +211,7 @@ export function PosPage() {
       syncingRef.current = true;
       setSyncing(true);
       try {
-        const res = await syncOfflinePosQueue(restaurantId, { includeFailed });
+        const res = await syncOfflinePosQueue(restaurantId, { includeFailed, vaultScope });
         await refreshQueue();
 
         if (res.syncedCount > 0) {
@@ -234,10 +234,11 @@ export function PosPage() {
         setSyncing(false);
       }
     },
-    [fetchOnlineData, notify, refreshQueue, restaurantId, t],
+    [fetchOnlineData, notify, refreshQueue, restaurantId, t, vaultScope, vaultUnlocked],
   );
 
   const loadData = useCallback(async () => {
+    if (!vaultUnlocked) return;
     try {
       await fetchOnlineData();
       const pending = await refreshQueue();
@@ -253,14 +254,15 @@ export function PosPage() {
         setIsOnline(false);
       }
     }
-  }, [fetchOnlineData, notify, refreshQueue, runSync, t]);
+  }, [fetchOnlineData, notify, refreshQueue, runSync, t, vaultUnlocked]);
 
   useEffect(() => {
+    if (!vaultUnlocked) return;
     let active = true;
     (async () => {
       const [snapshot, queueEntries] = await Promise.all([
-        loadPosSnapshot(restaurantId),
-        listOfflineQueue(restaurantId),
+        loadPosSnapshot(restaurantId, vaultScope),
+        listOfflineQueue(restaurantId, vaultScope),
       ]);
       if (!active) return;
 
@@ -278,7 +280,7 @@ export function PosPage() {
     return () => {
       active = false;
     };
-  }, [loadData, restaurantId]);
+  }, [loadData, restaurantId, vaultScope, vaultUnlocked]);
 
   useEffect(() => {
     const handleOnline = () => {
@@ -545,7 +547,7 @@ export function PosPage() {
       createdAt: new Date().toISOString(),
     };
 
-    await putOfflineQueueEntry(entry);
+    await putOfflineQueueEntry(entry, vaultScope);
     await refreshQueue();
 
     setCart([]);
@@ -734,7 +736,7 @@ export function PosPage() {
         idempotencyKey,
         reference: offlineRef,
         paidAt: new Date().toISOString(),
-      });
+      }, vaultScope);
     } else {
       const entry: OfflinePayOrderEntry = {
         localId: `offline-pay-${idempotencyKey}`,
@@ -753,7 +755,7 @@ export function PosPage() {
         lastError: null,
         createdAt: new Date().toISOString(),
       };
-      await putOfflineQueueEntry(entry);
+      await putOfflineQueueEntry(entry, vaultScope);
     }
 
     await refreshQueue();
@@ -892,13 +894,13 @@ export function PosPage() {
   };
 
   const handleDeleteOfflineEntry = async (localId: string) => {
-    await removeOfflineQueueEntry(localId);
+    await removeOfflineQueueEntry(localId, vaultScope);
     await refreshQueue();
     notify(t('pos.toastRemovedOffline'), 'info');
   };
 
   const handleRetryOfflineEntry = async (localId: string) => {
-    await resetOfflineQueueEntryToPending(localId);
+    await resetOfflineQueueEntryToPending(localId, vaultScope);
     await refreshQueue();
     await runSync(false);
   };
@@ -1068,8 +1070,13 @@ export function PosPage() {
     return () => window.removeEventListener('keydown', listener);
   }, []);
 
+  if (!user?.id || !user.restaurantId) return <RestaurantLayout title={t('pos.title')}>Chargement du profil POS…</RestaurantLayout>;
+  if (!vaultUnlocked) return <RestaurantLayout title={t('pos.title')}><PosOfflineVaultGate scope={vaultScope} restaurantId={restaurantId} onUnlocked={() => setUnlockedScope(vaultScope)} /></RestaurantLayout>;
   return (
     <RestaurantLayout title={t('pos.title')} onRealtimeEvent={loadData}>
+      <div className="flex justify-end -mb-3">
+        <button type="button" data-testid="pos-vault-lock" onClick={() => { lockPosOfflineVault(); setUnlockedScope(null); }} className="rounded-lg border border-[var(--rm-border)] px-3 py-1.5 text-xs font-semibold text-[var(--rm-ink-muted)] hover:text-[var(--rm-ink)]">Verrouiller le coffre</button>
+      </div>
       <PosRegisterPanel
         user={user}
         registerOpen={registerOpen}

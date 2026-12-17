@@ -32,7 +32,7 @@ Do not run `--apply` without a verified backup. Confirm the resulting encrypted 
 
 ## POS offline storage
 
-The POS no longer copies snapshots or queued customer/payment data into `localStorage`; if IndexedDB is unavailable, its fallback is memory-only and therefore lasts only for the current page session. IndexedDB records remain browser-origin data and are not yet cryptographically encrypted. Until a dedicated key lifecycle and offline recovery design is implemented, use encrypted full-disk devices, individual OS/browser profiles, automatic screen locking, managed browser policies, and reliable logout on shared terminals. Do not treat this as equivalent to application-level encryption.
+The POS requires its offline vault to be unlocked before loading its offline cache or queue. Snapshots and queued orders are stored in a dedicated IndexedDB database using AES-256-GCM, with the data-encryption key wrapped by a passphrase (PBKDF2-SHA-256) and a separately generated recovery code. The vault is scoped to restaurant and active user, and locks on POS screen exit/profile change or manual lock. Legacy plaintext rows are copied, read back and verified before the old rows for that restaurant are removed. If IndexedDB or WebCrypto is unavailable, the secured POS flow fails closed. There is no remote encrypted-vault backup yet; preserve the recovery code and retain the device until pending offline orders are synchronized. Device encryption, individual OS/browser profiles and managed browser policies remain recommended because browser-side encryption cannot protect data from same-origin script execution while unlocked.
 
 ## CI and release controls
 

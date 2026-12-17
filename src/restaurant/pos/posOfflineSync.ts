@@ -1,10 +1,6 @@
 import { ApiError, apiFetch, isConnectivityError } from '../../services/api';
-import {
-  listOfflineQueue,
-  putOfflineQueueEntry,
-  removeOfflineQueueEntry,
-  type OfflineQueueEntry,
-} from './posOfflineDb';
+import { listOfflineQueue as listLegacyQueue, putOfflineQueueEntry as putLegacyQueue, removeOfflineQueueEntry as removeLegacyQueue, type OfflineQueueEntry } from './posOfflineDb';
+import { listOfflineQueue as listVaultQueue, putOfflineQueueEntry as putVaultQueue, removeOfflineQueueEntry as removeVaultQueue } from './posOfflineVaultStorage';
 
 export type SyncApiFetch = <T>(path: string, options?: RequestInit) => Promise<T>;
 
@@ -43,21 +39,23 @@ export async function syncOfflinePosQueue(
     includeFailed?: boolean;
     fetchFn?: SyncApiFetch;
     idbFactory?: IDBFactory;
+    vaultScope?: string;
   } = {},
 ): Promise<PosSyncResult> {
-  const existingLock = activeSyncLocks.get(restaurantId);
+  const lockKey = options.vaultScope || restaurantId;
+  const existingLock = activeSyncLocks.get(lockKey);
   if (existingLock) {
     return existingLock;
   }
 
   const runPromise = runSyncOfflinePosQueueInternal(restaurantId, options).finally(
     () => {
-      if (activeSyncLocks.get(restaurantId) === runPromise) {
-        activeSyncLocks.delete(restaurantId);
+      if (activeSyncLocks.get(lockKey) === runPromise) {
+        activeSyncLocks.delete(lockKey);
       }
     },
   );
-  activeSyncLocks.set(restaurantId, runPromise);
+  activeSyncLocks.set(lockKey, runPromise);
   return runPromise;
 }
 
@@ -67,11 +65,15 @@ async function runSyncOfflinePosQueueInternal(
     includeFailed?: boolean;
     fetchFn?: SyncApiFetch;
     idbFactory?: IDBFactory;
+    vaultScope?: string;
   } = {},
 ): Promise<PosSyncResult> {
   const fetchFn = options.fetchFn ?? apiFetch;
   const includeFailed = Boolean(options.includeFailed);
-  const allEntries = await listOfflineQueue(restaurantId, options.idbFactory);
+  const listQueue = (id: string) => options.vaultScope ? listVaultQueue(id, options.vaultScope) : listLegacyQueue(id, options.idbFactory);
+  const putQueue = (entry: OfflineQueueEntry) => options.vaultScope ? putVaultQueue(entry, options.vaultScope) : putLegacyQueue(entry, options.idbFactory);
+  const removeQueue = (id: string) => options.vaultScope ? removeVaultQueue(id, options.vaultScope) : removeLegacyQueue(id, options.idbFactory);
+  const allEntries = await listQueue(restaurantId);
   const candidates = allEntries.filter(
     (entry) => includeFailed || entry.status === 'PENDING',
   );
@@ -119,7 +121,7 @@ async function runSyncOfflinePosQueueInternal(
               errorCode: null,
               errorStatus: null,
             };
-            await putOfflineQueueEntry(currentEntry, options.idbFactory);
+            await putQueue(currentEntry);
           }
         }
 
@@ -142,7 +144,7 @@ async function runSyncOfflinePosQueueInternal(
           );
         }
 
-        await removeOfflineQueueEntry(currentEntry.localId, options.idbFactory);
+        await removeQueue(currentEntry.localId);
         syncedCount += 1;
         syncedOrderNumbers.push(resolvedOrderNumber);
       } else if (currentEntry.kind === 'PAY_ORDER') {
@@ -158,7 +160,7 @@ async function runSyncOfflinePosQueueInternal(
             body: JSON.stringify(currentEntry.payload),
           },
         );
-        await removeOfflineQueueEntry(currentEntry.localId, options.idbFactory);
+        await removeQueue(currentEntry.localId);
         syncedCount += 1;
         syncedOrderNumbers.push(currentEntry.targetOrderNumber);
       }
@@ -173,7 +175,7 @@ async function runSyncOfflinePosQueueInternal(
           errorCode: null,
           errorStatus: null,
         };
-        await putOfflineQueueEntry(updated, options.idbFactory);
+        await putQueue(updated);
         abortedOffline = true;
         break;
       }
@@ -189,7 +191,7 @@ async function runSyncOfflinePosQueueInternal(
           errorCode: 'AUTH_EXPIRED',
           errorStatus: 401,
         };
-        await putOfflineQueueEntry(pausedEntry, options.idbFactory);
+        await putQueue(pausedEntry);
         abortedAuth = true;
         break;
       }
@@ -209,12 +211,12 @@ async function runSyncOfflinePosQueueInternal(
         errorCode,
         errorStatus,
       };
-      await putOfflineQueueEntry(failedEntry, options.idbFactory);
+      await putQueue(failedEntry);
       failedCount += 1;
     }
   }
 
-  const remaining = await listOfflineQueue(restaurantId, options.idbFactory);
+  const remaining = await listQueue(restaurantId);
   return {
     syncedCount,
     failedCount,

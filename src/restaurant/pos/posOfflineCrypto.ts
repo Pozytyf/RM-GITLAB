@@ -58,15 +58,6 @@ function fromBase64(value: string): Uint8Array {
   return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 }
 
-function toBase64Url(bytes: Uint8Array): string {
-  return toBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
-}
-
-function fromBase64Url(value: string): Uint8Array {
-  const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
-  return fromBase64(normalized + '='.repeat((4 - (normalized.length % 4)) % 4));
-}
-
 function randomBytes(length: number): Uint8Array {
   return webCrypto().getRandomValues(new Uint8Array(length));
 }

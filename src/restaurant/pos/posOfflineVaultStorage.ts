@@ -1,0 +1,257 @@
+import {
+  decryptPosOfflineRecord,
+  encryptPosOfflineRecord,
+  type PosOfflineKeyEnvelopes,
+} from './posOfflineCrypto';
+import type {
+  OfflineQueueEntry,
+  PosSnapshot,
+} from './posOfflineDb';
+
+const DB_NAME = 'restomax_pos_offline_vault';
+const DB_VERSION = 1;
+const VAULTS = 'vaults';
+const SNAPSHOTS = 'snapshots';
+const QUEUE = 'queue';
+const QUEUE_INDEX = 'byRestaurant';
+
+interface EncryptedRow {
+  recordId: string;
+  restaurantId: string;
+  version: 1;
+  scope: string;
+  store: 'snapshots' | 'queue';
+  iv: string;
+  ciphertext: string;
+}
+
+interface VaultRow {
+  scope: string;
+  envelopes: PosOfflineKeyEnvelopes;
+  updatedAt: string;
+}
+
+function factory(): IDBFactory {
+  const idb = typeof window !== 'undefined' ? window.indexedDB : globalThis.indexedDB;
+  if (!idb) throw new Error("IndexedDB indisponible : le stockage POS sécurisé ne peut pas fonctionner.");
+  return idb;
+}
+
+function openDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = factory().open(DB_NAME, DB_VERSION);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(VAULTS)) db.createObjectStore(VAULTS, { keyPath: 'scope' });
+      if (!db.objectStoreNames.contains(SNAPSHOTS)) db.createObjectStore(SNAPSHOTS, { keyPath: 'recordId' });
+      if (!db.objectStoreNames.contains(QUEUE)) {
+        const store = db.createObjectStore(QUEUE, { keyPath: 'recordId' });
+        store.createIndex(QUEUE_INDEX, 'restaurantId', { unique: false });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('Ouverture du coffre IndexedDB impossible.'));
+    request.onblocked = () => reject(new Error('Mise à niveau du coffre bloquée par un autre onglet POS.'));
+  });
+}
+
+function requestValue<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('Erreur IndexedDB.'));
+  });
+}
+
+function transactionDone(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('Transaction IndexedDB échouée.'));
+    tx.onabort = () => reject(tx.error || new Error('Transaction IndexedDB annulée.'));
+  });
+}
+
+export async function getPosOfflineKeyEnvelopes(scope: string): Promise<PosOfflineKeyEnvelopes | null> {
+  const db = await openDb();
+  try {
+    const tx = db.transaction(VAULTS, 'readonly');
+    const row = await requestValue<VaultRow | undefined>(tx.objectStore(VAULTS).get(scope));
+    return row?.envelopes ?? null;
+  } finally { db.close(); }
+}
+
+export async function savePosOfflineKeyEnvelopes(scope: string, envelopes: PosOfflineKeyEnvelopes): Promise<void> {
+  const db = await openDb();
+  try {
+    const tx = db.transaction(VAULTS, 'readwrite');
+    tx.objectStore(VAULTS).put({ scope, envelopes, updatedAt: new Date().toISOString() } satisfies VaultRow);
+    await transactionDone(tx);
+  } finally { db.close(); }
+}
+
+async function putEncrypted<T>(
+  scope: string,
+  storeName: 'snapshots' | 'queue',
+  recordId: string,
+  restaurantId: string,
+  value: T,
+): Promise<void> {
+  const encrypted = await encryptPosOfflineRecord(scope, storeName, recordId, value);
+  const row: EncryptedRow = { ...encrypted, recordId, restaurantId, scope, store: storeName };
+  const db = await openDb();
+  try {
+    const tx = db.transaction(storeName, 'readwrite');
+    tx.objectStore(storeName).put(row);
+    await transactionDone(tx);
+  } finally { db.close(); }
+}
+
+async function getEncrypted<T>(
+  scope: string,
+  storeName: 'snapshots' | 'queue',
+  recordId: string,
+): Promise<T | null> {
+  const db = await openDb();
+  try {
+    const tx = db.transaction(storeName, 'readonly');
+    const row = await requestValue<EncryptedRow | undefined>(tx.objectStore(storeName).get(recordId));
+    if (!row) return null;
+    return await decryptPosOfflineRecord<T>(scope, storeName, row);
+  } finally { db.close(); }
+}
+
+async function getEncryptedQueue(scope: string, restaurantId: string): Promise<OfflineQueueEntry[]> {
+  const db = await openDb();
+  try {
+    const tx = db.transaction(QUEUE, 'readonly');
+    const rows = await requestValue<EncryptedRow[]>(tx.objectStore(QUEUE).index(QUEUE_INDEX).getAll(restaurantId));
+    const decoded = await Promise.all(rows.filter(row => row.scope === scope).map(row => decryptPosOfflineRecord<OfflineQueueEntry>(scope, 'queue', row)));
+    return decoded.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  } finally { db.close(); }
+}
+
+export async function migrateLegacyPosOfflineData(scope: string, restaurantId: string): Promise<{ migratedSnapshots: number; migratedQueue: number }> {
+  // Read the legacy plaintext database, copy and verify every encrypted record,
+  // then remove only this restaurant's plaintext rows. Any failure preserves legacy data.
+  const legacyFactory = factory();
+  const legacy = await new Promise<IDBDatabase | null>((resolve, reject) => {
+    let createdDuringMigration = false;
+    const req = legacyFactory.open('restomax_pos_offline', 1);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => {
+      if (createdDuringMigration) resolve(null);
+      else reject(req.error || new Error('Lecture du cache POS historique impossible.'));
+    };
+    req.onupgradeneeded = () => {
+      // Abort the implicit creation: there is no legacy database to migrate.
+      createdDuringMigration = true;
+      req.transaction?.abort();
+    };
+  });
+  if (!legacy) return { migratedSnapshots: 0, migratedQueue: 0 };
+
+  let snapshot: PosSnapshot | undefined;
+  let queue: OfflineQueueEntry[] = [];
+  try {
+    const names = Array.from(legacy.objectStoreNames);
+    if (names.includes('snapshots')) {
+      const tx = legacy.transaction('snapshots', 'readonly');
+      snapshot = await requestValue<PosSnapshot | undefined>(tx.objectStore('snapshots').get(restaurantId));
+    }
+    if (names.includes('queue')) {
+      const tx = legacy.transaction('queue', 'readonly');
+      queue = await requestValue<OfflineQueueEntry[]>(tx.objectStore('queue').index('byRestaurant').getAll(restaurantId));
+    }
+  } finally { legacy.close(); }
+
+  if (!snapshot && queue.length === 0) return { migratedSnapshots: 0, migratedQueue: 0 };
+
+  if (snapshot) {
+    await putEncrypted(scope, 'snapshots', restaurantId, restaurantId, snapshot);
+    const check = await getEncrypted<PosSnapshot>(scope, 'snapshots', restaurantId);
+    if (!check || check.updatedAt !== snapshot.updatedAt) throw new Error('Vérification du cache menu chiffré échouée ; les données historiques sont conservées.');
+  }
+  for (const entry of queue) {
+    await putEncrypted(scope, 'queue', entry.localId, restaurantId, entry);
+    const check = await getEncrypted<OfflineQueueEntry>(scope, 'queue', entry.localId);
+    if (!check || check.localId !== entry.localId) throw new Error('Vérification de la file POS chiffrée échouée ; les données historiques sont conservées.');
+  }
+
+  const legacyAgain = await new Promise<IDBDatabase>((resolve, reject) => {
+    const req = legacyFactory.open('restomax_pos_offline', 1);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error('Réouverture du cache historique impossible.'));
+  });
+  try {
+    const stores = ['snapshots', 'queue'].filter(name => legacyAgain.objectStoreNames.contains(name));
+    if (stores.length) {
+      const tx = legacyAgain.transaction(stores, 'readwrite');
+      if (stores.includes('snapshots')) tx.objectStore('snapshots').delete(restaurantId);
+      if (stores.includes('queue')) {
+        const q = tx.objectStore('queue');
+        const rows = await requestValue<OfflineQueueEntry[]>(q.index('byRestaurant').getAll(restaurantId));
+        rows.forEach(entry => q.delete(entry.localId));
+      }
+      await transactionDone(tx);
+    }
+  } finally { legacyAgain.close(); }
+  return { migratedSnapshots: snapshot ? 1 : 0, migratedQueue: queue.length };
+}
+
+export async function savePosSnapshot(snapshot: PosSnapshot, scope: string): Promise<void> {
+  await putEncrypted(scope, 'snapshots', snapshot.restaurantId, snapshot.restaurantId, snapshot);
+}
+
+export async function loadPosSnapshot(restaurantId: string, scope: string): Promise<PosSnapshot | null> {
+  return getEncrypted<PosSnapshot>(scope, 'snapshots', restaurantId);
+}
+
+export async function putOfflineQueueEntry(entry: OfflineQueueEntry, scope: string): Promise<OfflineQueueEntry> {
+  await putEncrypted(scope, 'queue', entry.localId, entry.restaurantId, entry);
+  return entry;
+}
+
+export async function listOfflineQueue(restaurantId: string, scope: string): Promise<OfflineQueueEntry[]> {
+  return getEncryptedQueue(scope, restaurantId);
+}
+
+export async function getOfflineQueueEntry(localId: string, scope: string): Promise<OfflineQueueEntry | null> {
+  return getEncrypted<OfflineQueueEntry>(scope, 'queue', localId);
+}
+
+export async function attachPaymentToOfflineOrder(localId: string, payment: import('./posOfflineDb').OfflineAttachedPayment, scope: string): Promise<import('./posOfflineDb').OfflineCreateOrderEntry | null> {
+  const current = await getOfflineQueueEntry(localId, scope);
+  if (!current || current.kind !== 'CREATE_ORDER') return null;
+  const updated = { ...current, pendingPayment: payment };
+  await putOfflineQueueEntry(updated, scope);
+  return updated;
+}
+
+export async function resetOfflineQueueEntryToPending(localId: string, scope: string): Promise<OfflineQueueEntry | null> {
+  const current = await getOfflineQueueEntry(localId, scope);
+  if (!current) return null;
+  const updated = { ...current, status: 'PENDING' as const, lastError: null, errorCode: null, errorStatus: null };
+  await putOfflineQueueEntry(updated, scope);
+  return updated;
+}
+
+export async function removeOfflineQueueEntry(localId: string, scope: string): Promise<void> {
+  const db = await openDb();
+  try {
+    const tx = db.transaction(QUEUE, 'readwrite');
+    tx.objectStore(QUEUE).delete(localId);
+    await transactionDone(tx);
+  } finally { db.close(); }
+}
+
+export async function purgeEncryptedPosOfflineStorage(scope: string, restaurantId: string): Promise<void> {
+  const db = await openDb();
+  try {
+    const tx = db.transaction([SNAPSHOTS, QUEUE, VAULTS], 'readwrite');
+    tx.objectStore(SNAPSHOTS).delete(restaurantId);
+    const q = tx.objectStore(QUEUE);
+    const rows = await requestValue<EncryptedRow[]>(q.index(QUEUE_INDEX).getAll(restaurantId));
+    rows.forEach(row => q.delete(row.recordId));
+    tx.objectStore(VAULTS).delete(scope);
+    await transactionDone(tx);
+  } finally { db.close(); }
+}
