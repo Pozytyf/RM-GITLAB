@@ -28,6 +28,16 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Generate security-patched lockfile candidate
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+
+      - name: Upload security-patched lockfile candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-patched-lockfile
+          path: package-lock.json
+          if-no-files-found: error
+
       - name: Install locked dependencies
         run: npm ci
       - name: Platform provider residue scan
