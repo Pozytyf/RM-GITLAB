@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
   security-events: write
   actions: read
 
@@ -28,35 +28,6 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Generate security-patched lockfile candidate
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-
-      - name: Upload security-patched lockfile candidate
-        uses: actions/upload-artifact@v4
-        with:
-          name: security-patched-lockfile
-          path: package-lock.json
-          if-no-files-found: error
-
-      - name: Commit refreshed dependency lockfile
-        env:
-          GITHUB_HEAD_REF: ${{ github.head_ref }}
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          cp package-lock.json /tmp/security-patched-package-lock.json
-          git fetch origin "refs/heads/${GITHUB_HEAD_REF}:refs/remotes/origin/${GITHUB_HEAD_REF}"
-          git show "origin/${GITHUB_HEAD_REF}:package.json" > /tmp/branch-package.json
-          cmp /tmp/branch-package.json package.json
-          git checkout -B "${GITHUB_HEAD_REF}" "origin/${GITHUB_HEAD_REF}"
-          cp /tmp/security-patched-package-lock.json package-lock.json
-          git add package-lock.json
-          if ! git diff --cached --quiet -- package-lock.json; then
-            git commit -m "deps: refresh lockfile for patched glob and minimatch"
-            git push origin "HEAD:refs/heads/${GITHUB_HEAD_REF}"
-          fi
-
 
       - name: Install locked dependencies
         run: npm ci
