@@ -104,7 +104,7 @@ async function startServer() {
   }
 
   let cronTimer: ReturnType<typeof setInterval> | null = null;
-  if (process.env.ENABLE_BACKGROUND_CRON === 'true' && !process.env.VERCEL) {
+  if (process.env.ENABLE_BACKGROUND_CRON === 'true') {
     const rawIntervalMs = Number(process.env.CRON_INTERVAL_MS || 5 * 60_000);
     const intervalMs = Number.isFinite(rawIntervalMs)
       ? Math.max(60_000, rawIntervalMs)
