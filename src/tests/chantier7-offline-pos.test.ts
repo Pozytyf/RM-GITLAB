@@ -171,21 +171,15 @@ test('3. 409 business conflict classifies errorCode=CONFLICT and resetOfflineQue
   assert.equal(recoveryRes.remainingCount, 0);
 });
 
-test('4. localStorage fallback persists offline snapshot and queue when IndexedDB is unavailable', async () => {
+test('4. POS fallback is memory-only when IndexedDB is unavailable', async () => {
   const store = new Map<string, string>();
   const mockStorage: Storage = {
-    get length() {
-      return store.size;
-    },
+    get length() { return store.size; },
     clear: () => store.clear(),
     getItem: (k: string) => store.get(k) ?? null,
     key: (idx: number) => Array.from(store.keys())[idx] ?? null,
-    removeItem: (k: string) => {
-      store.delete(k);
-    },
-    setItem: (k: string, v: string) => {
-      store.set(k, v);
-    },
+    removeItem: (k: string) => { store.delete(k); },
+    setItem: (k: string, v: string) => { store.set(k, v); },
   };
 
   const prevWindow = (globalThis as { window?: unknown }).window;
@@ -206,21 +200,16 @@ test('4. localStorage fallback persists offline snapshot and queue when IndexedD
       makeOfflineOrder('off-ls-1', 'rest_ls_1', 'idem-ls-1', '2026-11-29T10:10:05.000Z'),
     );
 
-    // Clear in-memory Maps ONLY (simulate browser page reload) without wiping mockStorage
-    const savedSnapshotRaw = mockStorage.getItem('restomax_pos_snapshot_v1:rest_ls_1');
-    const savedQueueRaw = mockStorage.getItem('restomax_pos_queue_v1:rest_ls_1');
-    assert.ok(savedSnapshotRaw);
-    assert.ok(savedQueueRaw);
+    // Restricted contexts must never persist plaintext POS records to localStorage.
+    assert.equal(mockStorage.getItem('restomax_pos_snapshot_v1:rest_ls_1'), null);
+    assert.equal(mockStorage.getItem('restomax_pos_queue_v1:rest_ls_1'), null);
 
+    // Memory fallback is session-only and is discarded on page/session cleanup.
+    assert.equal((await loadPosSnapshot('rest_ls_1'))?.updatedAt, snap.updatedAt);
+    assert.equal((await listOfflineQueue('rest_ls_1')).length, 1);
     clearMemoryFallback();
-    mockStorage.setItem('restomax_pos_snapshot_v1:rest_ls_1', savedSnapshotRaw!);
-    mockStorage.setItem('restomax_pos_queue_v1:rest_ls_1', savedQueueRaw!);
-
-    const reloadedSnap = await loadPosSnapshot('rest_ls_1');
-    const reloadedQueue = await listOfflineQueue('rest_ls_1');
-    assert.equal(reloadedSnap?.updatedAt, '2026-11-29T10:10:00.000Z');
-    assert.equal(reloadedQueue.length, 1);
-    assert.equal(reloadedQueue[0].localId, 'off-ls-1');
+    assert.equal(await loadPosSnapshot('rest_ls_1'), null);
+    assert.deepEqual(await listOfflineQueue('rest_ls_1'), []);
   } finally {
     clearMemoryFallback();
     if (prevWindow === undefined) {
