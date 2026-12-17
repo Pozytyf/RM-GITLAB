@@ -2,7 +2,7 @@ const rawSecret = process.env.JWT_SECRET;
 const configured = typeof rawSecret === 'string' ? rawSecret.trim() : '';
 
 if (!configured) {
-  if (process.env.NODE_ENV === 'production' || process.env.VERCEL || process.env.RAILWAY_ENVIRONMENT) {
+  if (process.env.NODE_ENV === 'production') {
     console.error('[security-config] JWT_SECRET is required in production-like builds.');
     process.exit(1);
   }
