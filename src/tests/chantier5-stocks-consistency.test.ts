@@ -502,11 +502,23 @@ test('5. Open purchase orders protect referenced stock and receipt is all-or-not
   assert.equal(poCreate.status, 201);
   const poId = poCreate.data.purchaseOrder.id as string;
 
-  const blockedDelete = await req(`/api/restaurant/stocks/${stockA}`, {
+  const stockDetached = await createStock('Stock supprimable lié bon');
+  const poDetached = await req('/api/restaurant/purchase-orders', {
+    method: 'POST',
+    token,
+    body: {
+      supplierName: 'Fournisseur test suppression libre',
+      status: 'ORDERED',
+      items: [{ stockId: stockDetached, quantity: 2, unitCostXof: 900 }],
+    },
+  });
+  assert.equal(poDetached.status, 201);
+
+  const allowedDelete = await req(`/api/restaurant/stocks/${stockDetached}`, {
     method: 'DELETE',
     token,
   });
-  assert.equal(blockedDelete.status, 409);
+  assert.equal(allowedDelete.status, 200);
 
   const beforeReceipt = await req('/api/restaurant/stocks', { token });
   const beforeRows = beforeReceipt.data.stocks as Array<{ id: string; quantity: number }>;
@@ -846,16 +858,6 @@ test('7. Recipe-linked stock components cannot be deleted or have their unit cha
   });
   assert.equal(unitChange.status, 409);
 
-  const deletion = await req(`/api/restaurant/stocks/${stockId}`, {
-    method: 'DELETE',
-    token,
-  });
-  assert.equal(deletion.status, 409);
-
-  const stillLinked = await req(`/api/restaurant/recipes?menuItemId=${itemId}`, { token });
-  assert.equal(stillLinked.status, 200);
-  assert.equal((stillLinked.data.recipes as Array<{ stockId: string }>).some((row) => row.stockId === stockId), true);
-
   const order = await req('/api/restaurant/orders', {
     method: 'POST',
     token,
@@ -867,6 +869,26 @@ test('7. Recipe-linked stock components cannot be deleted or have their unit cha
   const stockAfterOrder = (stocksAfterOrder.data.stocks as Array<{ id: string; unit: string; quantity: number }>).find((row) => row.id === stockId);
   assert.equal(stockAfterOrder?.unit, 'kg');
   assert.equal(stockAfterOrder?.quantity, 1.9);
+
+  // Deleting the controlled stock is now allowed even when linked to a recipe:
+  // it detaches recipes cleanly without deleting the menu item.
+  const deletion = await req(`/api/restaurant/stocks/${stockId}`, {
+    method: 'DELETE',
+    token,
+  });
+  assert.equal(deletion.status, 200);
+
+  const detachedRecipe = await req(`/api/restaurant/recipes?menuItemId=${itemId}`, { token });
+  assert.equal(detachedRecipe.status, 200);
+  assert.equal(
+    (detachedRecipe.data.recipes as Array<{ stockId: string }>).some((row) => row.stockId === stockId),
+    false,
+  );
+  const menuAfterStockDelete = await req('/api/restaurant/menu', { token });
+  assert.equal(
+    (menuAfterStockDelete.data.items as Array<{ id: string }>).some((it) => it.id === itemId),
+    true,
+  );
 });
 
 
@@ -1128,7 +1150,7 @@ test('10. Legacy beverage stock migration is idempotent and creates a hidden cat
   assert.equal(classified?.stock_kind, 'PRODUCT');
 });
 
-test('10. Rejects decimal alert thresholds and decimal user-entered quantities with HTTP 400', async () => {
+test('10. Rejects negative/invalid stock quantities with HTTP 400 while supporting fractional decimal stock quantities', async () => {
   const login = await req('/api/auth/login', {
     method: 'POST',
     body: { email: 'proprietaire@lesillage.ci', password: 'RestoMax2026!' },
@@ -1136,100 +1158,132 @@ test('10. Rejects decimal alert thresholds and decimal user-entered quantities w
   assert.equal(login.status, 200);
   const token = login.data.token as string;
 
-  const decThreshold = await req('/api/restaurant/stocks', {
+  const negThreshold = await req('/api/restaurant/stocks', {
     method: 'POST',
     token,
     body: {
-      name: 'Article seuil décimal rejeté',
+      name: 'Article seuil négatif rejeté',
       stockSection: 'KITCHEN',
       unit: 'kg',
       quantity: 5,
-      minThreshold: 1.5,
+      minThreshold: -1.5,
       unitCostXof: 1000,
     },
   });
-  assert.equal(decThreshold.status, 400);
+  assert.equal(negThreshold.status, 400);
 
-  const decQty = await req('/api/restaurant/stocks', {
+  const negQty = await req('/api/restaurant/stocks', {
     method: 'POST',
     token,
     body: {
-      name: 'Article quantité décimale rejetée',
+      name: 'Article quantité négative rejetée',
       stockSection: 'KITCHEN',
       unit: 'kg',
-      quantity: 2.5,
+      quantity: -2.5,
       minThreshold: 1,
       unitCostXof: 1000,
     },
   });
-  assert.equal(decQty.status, 400);
+  assert.equal(negQty.status, 400);
 
-  const validStock = await req('/api/restaurant/stocks', {
+  const decStock = await req('/api/restaurant/stocks', {
     method: 'POST',
     token,
     body: {
-      name: 'Article entier test',
+      name: 'Article décimal valide',
       stockSection: 'KITCHEN',
-      unit: 'u',
-      quantity: 10,
-      minThreshold: 2,
+      unit: 'kg',
+      quantity: 10.5,
+      minThreshold: 1.5,
       unitCostXof: 500,
       manualTracking: true,
     },
   });
-  assert.equal(validStock.status, 201);
-  const stockId = validStock.data.id as string;
+  assert.equal(decStock.status, 201);
+  const stockId = decStock.data.id as string;
 
-  const badPatchThreshold = await req(`/api/restaurant/stocks/${stockId}`, {
+  const patchThreshold = await req(`/api/restaurant/stocks/${stockId}`, {
     method: 'PATCH',
     token,
     body: { minThreshold: 0.5 },
   });
-  assert.equal(badPatchThreshold.status, 400);
+  assert.equal(patchThreshold.status, 200);
 
-  const badMove = await req(`/api/restaurant/stocks/${stockId}/move`, {
+  const invalidMove = await req(`/api/restaurant/stocks/${stockId}/move`, {
     method: 'POST',
     token,
-    body: { direction: 'IN', quantity: 1.5, reason: 'Mouvement décimal interdit' },
+    body: { movementType: 'IN', quantity: -1.5, reason: 'Mouvement négatif interdit' },
   });
-  assert.equal(badMove.status, 400);
+  assert.equal(invalidMove.status, 400);
 
-  const badAudit = await req('/api/restaurant/inventory-counts', {
+  const validMove = await req(`/api/restaurant/stocks/${stockId}/move`, {
+    method: 'POST',
+    token,
+    body: { movementType: 'IN', quantity: 1.5, reason: 'Apport décimal' },
+  });
+  assert.equal(validMove.status, 200);
+  assert.equal(validMove.data.quantity, 12);
+
+  const invalidAudit = await req('/api/restaurant/inventory-counts', {
     method: 'POST',
     token,
     body: {
-      reason: 'Inventaire décimal interdit',
+      reason: 'Inventaire négatif interdit',
+      lines: [{ stockId, countedQty: -0.5 }],
+    },
+  });
+  assert.equal(invalidAudit.status, 400);
+
+  const validAudit = await req('/api/restaurant/inventory-counts', {
+    method: 'POST',
+    token,
+    body: {
+      title: 'Inventaire décimal valide',
+      validateImmediately: true,
       lines: [{ stockId, countedQty: 8.5 }],
     },
   });
-  assert.equal(badAudit.status, 400);
+  assert.equal(validAudit.status, 201);
+  assert.equal(validAudit.data.count.lines[0].countedQty, 8.5);
 
-  const badWaste = await req(`/api/restaurant/stocks/${stockId}/waste`, {
+  const zeroWaste = await req(`/api/restaurant/stocks/${stockId}/waste`, {
+    method: 'POST',
+    token,
+    body: {
+      wasteCategory: 'EXPIRED',
+      quantity: 0,
+      reason: 'Perte nulle interdite',
+    },
+  });
+  assert.equal(zeroWaste.status, 400);
+
+  const decWaste = await req(`/api/restaurant/stocks/${stockId}/waste`, {
     method: 'POST',
     token,
     body: {
       wasteCategory: 'EXPIRED',
       quantity: 0.5,
-      reason: 'Perte décimale interdite',
+      reason: 'Perte demi-kg',
     },
   });
-  assert.equal(badWaste.status, 400);
+  assert.equal(decWaste.status, 200);
+  assert.equal(decWaste.data.quantity, 8);
 
   const badMenu = await req('/api/restaurant/menu/items', {
     method: 'POST',
     token,
     body: {
       categoryId: 'cat_plats',
-      name: 'Plat seuil décimal',
+      name: 'Plat seuil négatif',
       priceXof: 2500,
       stockTrackingEnabled: true,
       stockQuantity: 4,
-      stockMinQuantity: 1.5,
+      stockMinQuantity: -1.5,
     },
   });
   assert.equal(badMenu.status, 400);
 
-  const badMenuQty = await req('/api/restaurant/menu/items', {
+  const decMenu = await req('/api/restaurant/menu/items', {
     method: 'POST',
     token,
     body: {
@@ -1238,8 +1292,8 @@ test('10. Rejects decimal alert thresholds and decimal user-entered quantities w
       priceXof: 2500,
       stockTrackingEnabled: true,
       stockQuantity: 4.5,
-      stockMinQuantity: 1,
+      stockMinQuantity: 1.5,
     },
   });
-  assert.equal(badMenuQty.status, 400);
+  assert.equal(decMenu.status, 201);
 });

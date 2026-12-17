@@ -48,6 +48,7 @@ export class MenuStocksRepository extends BaseRepository {
         conn.raw("COALESCE(m.portions_json, '[]') as portions_json"),
       )
       .where('m.restaurant_id', rid)
+      .whereNull('m.deleted_at')
       .orderBy('m.sort_order', 'asc')
       .orderBy('m.name', 'asc')) as Array<Record<string, unknown>>;
   }
@@ -122,6 +123,7 @@ export class MenuStocksRepository extends BaseRepository {
   ): Promise<number> {
     const row = (await this.kx(trx)('menu_items')
       .where({ category_id: categoryId, restaurant_id: rid })
+      .whereNull('deleted_at')
       .count<{ c: number | string }>('* as c')
       .first());
     return Number(row?.c || 0);
@@ -203,7 +205,8 @@ export class MenuStocksRepository extends BaseRepository {
         'stock_min_quantity',
         'stock_id',
       )
-      .where({ id: itemId, restaurant_id: rid });
+      .where({ id: itemId, restaurant_id: rid })
+      .whereNull('deleted_at');
     if (trx && getDbClientType(conn) === 'pg') {
       qb.forUpdate();
     }
@@ -238,9 +241,22 @@ export class MenuStocksRepository extends BaseRepository {
     rid: string,
     trx?: Knex | Knex.Transaction,
   ) {
-    await this.kx(trx)('menu_items')
-      .where({ id: itemId, restaurant_id: rid })
+    const conn = this.kx(trx);
+    const now = new Date().toISOString();
+    // Détache uniquement les lignes de fiche technique de ce plat :
+    // les ingrédients / stocks contrôlés sous-jacents restent intacts pour d'autres plats.
+    await conn('menu_item_recipes')
+      .where({ menu_item_id: itemId, restaurant_id: rid })
       .del();
+
+    await conn('menu_items')
+      .where({ id: itemId, restaurant_id: rid })
+      .update({
+        deleted_at: now,
+        available: 0,
+        stock_id: null,
+        stock_tracking_enabled: 0,
+      });
   }
 
   async updateMenuItem(
@@ -363,6 +379,10 @@ export class MenuStocksRepository extends BaseRepository {
     const qb = conn('stocks')
       .select('id', 'quantity', 'min_threshold', 'unit_cost_xof')
       .where('restaurant_id', params.rid)
+      .whereNull('deleted_at')
+      .andWhere((sub) => {
+        sub.whereNull('kitchen_stock_type').orWhere('kitchen_stock_type', '!=', 'RAW_BULK');
+      })
       .whereRaw('lower(trim(name)) = lower(trim(?))', [params.name])
       .orderBy('updated_at', 'desc');
     if (trx && getDbClientType(conn) === 'pg') {
@@ -423,7 +443,8 @@ export class MenuStocksRepository extends BaseRepository {
 
     const linkedMenuItems = (await conn('menu_items')
       .select('id', 'price_xof')
-      .where({ stock_id: existing.id, restaurant_id: params.rid })) as Array<{
+      .where({ stock_id: existing.id, restaurant_id: params.rid })
+      .whereNull('deleted_at')) as Array<{
       id: string;
       price_xof: number;
     }>;
@@ -625,6 +646,7 @@ export class MenuStocksRepository extends BaseRepository {
     const conn = this.kx(trx);
     const qb = conn('menu_item_recipes as r')
       .join('stocks as s', 's.id', 'r.stock_id')
+      .join('menu_items as m', 'm.id', 'r.menu_item_id')
       .select(
         'r.id',
         'r.menu_item_id as menuItemId',
@@ -638,7 +660,9 @@ export class MenuStocksRepository extends BaseRepository {
         's.unit_cost_xof as unitCostXof',
         's.quantity as currentStockQty',
       )
-      .where('r.restaurant_id', rid);
+      .where('r.restaurant_id', rid)
+      .whereNull('s.deleted_at')
+      .whereNull('m.deleted_at');
     if (menuItemId) {
       qb.andWhere('r.menu_item_id', menuItemId);
     }
@@ -931,6 +955,7 @@ export class MenuStocksRepository extends BaseRepository {
     const qb = conn('menu_items')
       .select('id', 'name', 'stock_tracking_enabled', 'stock_quantity', 'stock_min_quantity', 'stock_id')
       .where({ restaurant_id: params.rid, stock_tracking_enabled: 1 })
+      .whereNull('deleted_at')
       .whereIn('id', sortedMenuIds)
       .orderBy('id', 'asc');
     if (trx && getDbClientType(conn) === 'pg') {

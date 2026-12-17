@@ -1,6 +1,6 @@
 import React from 'react';
 import { CheckCircle2, Trash2, Truck } from 'lucide-react';
-import { formatDateFr, formatFcfa, parseIntInput, preventDecimalKeyDown } from '../../utils/format';
+import { formatDateFr, formatFcfa, parseDecimalInput, parseIntInput, preventDecimalKeyDown } from '../../utils/format';
 import type { PurchaseOrder, StockItem, StockSection } from '../../types';
 import type { PoDraftLine } from './stockTypes';
 
@@ -224,16 +224,15 @@ export function StockPurchasesSection({
                   <div className="sm:col-span-3 flex items-center gap-1.5">
                     <input
                       type="number"
-                      min={1}
-                      step={1}
-                      inputMode="numeric"
-                      onKeyDown={(e) => preventDecimalKeyDown(e)}
+                      min={0.001}
+                      step="any"
+                      inputMode="decimal"
                       value={line.quantity}
                       onChange={(e) =>
                         setPoLines((prev) =>
                           prev.map((l, i) =>
                             i === idx
-                              ? { ...l, quantity: parseIntInput(e.target.value, 1, 1) }
+                              ? { ...l, quantity: parseDecimalInput(e.target.value, 0, 0) }
                               : l,
                           ),
                         )

@@ -873,6 +873,8 @@ export const en = {
       OUT: 'Kitchen Issue (-)',
       LOSS: 'Loss / Spoilage (-)',
       INVENTORY: 'Stocktake Adjustment (=)',
+      TRANSFER_OUT: 'Kitchen Transfer (-)',
+      TRANSFER_IN: 'Kitchen Transfer (+)',
     },
     moveDefaultReason: 'Supplier delivery',
     moveQtyLabel: 'Quantity ({{unit}})',
@@ -1707,7 +1709,8 @@ export const en = {
     },
     rawSubtabs: {
       all: 'All ({{count}})',
-      controlled: 'Tracked Stock ({{count}})',
+      rawBulk: 'Kitchen Bulk Stock ({{count}})',
+      controlled: 'Controlled Stock ({{count}})',
       preparation: 'Prep Ingredients ({{count}})',
       allSections: 'Kitchen & Bar',
       kitchen: 'Kitchen',

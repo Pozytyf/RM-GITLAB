@@ -97,8 +97,8 @@ export const createMenuItemSchema = z
     imageUrl: z.string().max(1_500_000).nullable().optional(),
     available: z.boolean().optional(),
     stockTrackingEnabled: z.boolean().optional(),
-    stockQuantity: z.coerce.number().int('La quantité en stock doit être un nombre entier.').min(0).nullable().optional(),
-    stockMinQuantity: z.coerce.number().int('Le seuil d’alerte stock doit être un nombre entier.').min(0).optional(),
+    stockQuantity: z.coerce.number().finite('Quantité en stock invalide.').min(0).nullable().optional(),
+    stockMinQuantity: z.coerce.number().finite('Seuil d’alerte stock invalide.').min(0).optional(),
     stockId: z.string().trim().max(80).nullable().optional(),
     options: z.array(z.record(z.string(), z.unknown())).optional(),
     optionGroups: z.array(z.record(z.string(), z.unknown())).optional(),
@@ -143,7 +143,7 @@ export const menuItemStockRestockSchema = z
   .object({
     quantity: z.coerce
       .number({ message: 'Quantité invalide.' })
-      .int('La quantité à ajouter doit être un nombre entier.')
+      .finite('Quantité invalide.')
       .positive('La quantité à ajouter doit être positive.'),
     reason: z.string().trim().max(240).optional(),
   })
@@ -154,12 +154,12 @@ export const menuItemStockAdjustmentSchema = z
     direction: z.enum(['IN', 'OUT']).optional(),
     quantity: z.coerce
       .number()
-      .int('La quantité doit être un nombre entier.')
+      .finite('Quantité invalide.')
       .positive('Quantité positive requise.')
       .optional(),
     quantityDelta: z.coerce
       .number()
-      .int('La variation de stock doit être un nombre entier.')
+      .finite('Variation de stock invalide.')
       .refine((v) => v !== 0, 'Variation de stock non nulle requise.')
       .optional(),
     reason: z
@@ -450,12 +450,14 @@ export const createStockSchema = z
     unit: z.string().trim().min(1).max(24).optional(),
     stockSection: z.enum(['KITCHEN', 'BEVERAGE']).optional(),
     stockKind: z.enum(['COMPONENT', 'PRODUCT']).optional(),
+    kitchenStockType: z.enum(['RAW_BULK', 'CONTROLLED']).nullable().optional(),
+    sourceStockId: z.string().trim().max(80).nullable().optional(),
     manualTracking: z.boolean().optional(),
     initialPurchase: z.boolean().optional(),
     priceXof: z.coerce.number().int('Le prix en FCFA doit être un nombre entier.').min(0).optional(),
     categoryId: z.string().trim().max(80).optional(),
-    quantity: z.coerce.number().int('La quantité doit être un nombre entier.').min(0, 'La quantité doit être positive ou nulle.').optional(),
-    minThreshold: z.coerce.number().int('Le seuil d’alerte doit être un nombre entier.').min(0, 'Le seuil d’alerte doit être positif ou nul.').optional(),
+    quantity: z.coerce.number().finite('Quantité invalide.').min(0, 'La quantité doit être positive ou nulle.').optional(),
+    minThreshold: z.coerce.number().finite('Seuil d’alerte invalide.').min(0, 'Le seuil d’alerte doit être positif ou nul.').optional(),
     unitCostXof: z.coerce.number().int('Le coût unitaire en FCFA doit être un nombre entier.').min(0).optional(),
     supplierName: z.string().trim().max(120).optional(),
   })
@@ -463,11 +465,70 @@ export const createStockSchema = z
 
 export const updateStockSchema = createStockSchema.partial();
 
+export const transferKitchenStockSchema = z
+  .object({
+    direction: z.enum(['RAW_TO_CONTROLLED', 'CONTROLLED_TO_RAW'], {
+      message: 'Direction de transfert cuisine invalide.',
+    }),
+    sourceStockId: z.string().trim().min(1, 'Stock source requis.').max(80),
+    targetStockId: z.string().trim().max(80).nullable().optional(),
+    quantity: z.coerce
+      .number({ message: 'Quantité invalide.' })
+      .finite('Quantité invalide.')
+      .positive('La quantité transférée doit être strictement positive.'),
+    unit: z.string().trim().min(1).max(24).optional(),
+    createControlledIfMissing: z.boolean().optional(),
+    targetName: z.string().trim().min(2).max(120).optional(),
+    targetUnit: z.string().trim().min(1).max(24).optional(),
+    reason: z.string().trim().max(240).optional(),
+  })
+  .strip();
+
+export const stockControlImportLineSchema = z
+  .object({
+    rawStockId: z.string().trim().min(1, 'Stock brut source requis.').max(80),
+    targetControlledStockId: z.string().trim().max(80).nullable().optional(),
+    quantity: z.coerce
+      .number({ message: 'Quantité invalide.' })
+      .finite('Quantité invalide.')
+      .positive('La quantité importée doit être strictement positive.'),
+    unit: z.string().trim().min(1).max(24).optional(),
+    targetName: z.string().trim().min(2).max(120).optional(),
+    targetUnit: z.string().trim().min(1).max(24).optional(),
+    reason: z.string().trim().max(240).optional(),
+  })
+  .strip();
+
+export const openStockControlSessionSchema = z
+  .object({
+    notes: z.string().trim().max(400).optional(),
+    imports: z
+      .array(stockControlImportLineSchema)
+      .min(1, 'Importez au moins un élément du stock brut cuisine pour ouvrir la session.')
+      .max(100),
+  })
+  .strip();
+
+export const importToStockControlSessionSchema = z
+  .object({
+    imports: z
+      .array(stockControlImportLineSchema)
+      .min(1, 'Sélectionnez au moins un élément du stock brut cuisine à importer.')
+      .max(100),
+  })
+  .strip();
+
+export const closeStockControlSessionSchema = z
+  .object({
+    notes: z.string().trim().max(400).optional(),
+  })
+  .strip();
+
 export const reportManualStockDecreaseSchema = z
   .object({
     quantity: z.coerce
       .number({ message: 'Quantité invalide.' })
-      .int('La quantité doit être un nombre entier.')
+      .finite('Quantité invalide.')
       .positive('Quantité de sortie positive requise.'),
     reason: z.string().trim().max(240).optional(),
   })
@@ -478,7 +539,7 @@ export const moveStockSchema = z
     movementType: z.enum(['IN', 'OUT', 'LOSS', 'INVENTORY'], {
       message: 'Type de mouvement invalide.',
     }),
-    quantity: z.coerce.number().int('La quantité doit être un nombre entier.').min(0, 'Quantité invalide.'),
+    quantity: z.coerce.number().finite('Quantité invalide.').min(0, 'Quantité invalide.'),
     reason: z.string().trim().max(240).optional(),
   })
   .strip();
@@ -500,7 +561,7 @@ export const createPurchaseOrderSchema = z
         z
           .object({
             stockId: z.string().trim().min(1).max(80),
-            quantity: z.coerce.number().int('La quantité doit être un nombre entier.').positive('Quantité positive requise.'),
+            quantity: z.coerce.number().finite('Quantité invalide.').positive('Quantité positive requise.'),
             unitCostXof: z.coerce.number().int('Le coût unitaire en FCFA doit être un nombre entier.').min(0).optional(),
           })
           .strip(),
@@ -972,12 +1033,13 @@ export const createInventoryCountSchema = z
     title: z.string().trim().max(160).optional(),
     stockSection: z.enum(['ALL', 'KITCHEN', 'BEVERAGE']).optional(),
     notes: z.string().trim().max(400).optional(),
+    validateImmediately: z.boolean().optional(),
     lines: z
       .array(
         z
           .object({
             stockId: z.string().trim().min(1).max(80),
-            countedQty: z.coerce.number().int('La quantité comptée doit être un nombre entier.').min(0, 'Quantité comptée invalide.'),
+            countedQty: z.coerce.number().finite('Quantité comptée invalide.').min(0, 'Quantité comptée invalide.'),
           })
           .strip(),
       )
@@ -987,7 +1049,7 @@ export const createInventoryCountSchema = z
 
 export const recordWasteSchema = z
   .object({
-    quantity: z.coerce.number().int('La quantité perdue doit être un nombre entier.').positive('Quantité perdue positive requise.'),
+    quantity: z.coerce.number().finite('Quantité perdue invalide.').positive('Quantité perdue positive requise.'),
     wasteCategory: z.enum(['EXPIRED', 'BROKEN', 'COMPLIMENTARY']).optional(),
     wasteType: z.string().trim().max(40).optional(),
     reason: z.string().trim().max(300).optional(),

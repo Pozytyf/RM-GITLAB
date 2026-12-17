@@ -542,6 +542,67 @@ export const restaurantController = {
     }
   },
 
+  async transferKitchenStock(req: Request, res: Response) {
+    try {
+      const result = await restaurantService.transferKitchenStock(
+        req.auth!,
+        req.body || {},
+      );
+      res.json(result);
+    } catch (err) {
+      handleControllerError(res, err, 'Erreur transfert stock cuisine.');
+    }
+  },
+
+  async listStockControlSessions(req: Request, res: Response) {
+    try {
+      const data = await restaurantService.listStockControlSessions(
+        req.auth!.restaurantId!,
+      );
+      res.json(data);
+    } catch (err) {
+      handleControllerError(res, err, 'Erreur chargement sessions de contrôle de stock.');
+    }
+  },
+
+  async openStockControlSession(req: Request, res: Response) {
+    try {
+      const result = await restaurantService.openStockControlSession(
+        req.auth!,
+        req.body || {},
+      );
+      res.status(201).json(result);
+    } catch (err) {
+      handleControllerError(res, err, 'Erreur ouverture session de contrôle de stock.');
+    }
+  },
+
+  async importToStockControlSession(req: Request, res: Response) {
+    try {
+      const result = await restaurantService.importToStockControlSession(
+        req.auth!,
+        String(req.params.id),
+        req.body || {},
+      );
+      res.json(result);
+    } catch (err) {
+      handleControllerError(res, err, 'Erreur import vers session de contrôle.');
+    }
+  },
+
+  async closeStockControlSession(req: Request, res: Response) {
+    try {
+      const result = await restaurantService.closeStockControlSession(
+        req.auth!,
+        String(req.params.id),
+        req.body || {},
+      );
+      res.json(result);
+    } catch (err) {
+      handleControllerError(res, err, 'Erreur clôture session de contrôle de stock.');
+    }
+  },
+
   async getStockAlertConfig(req: Request, res: Response) {
     try {
       const data = await restaurantService.getStockAlertConfig(

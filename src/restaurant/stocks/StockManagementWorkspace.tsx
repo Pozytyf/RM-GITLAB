@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { apiFetch } from '../../services/api';
-import { formatFcfa, parseIntInput, preventDecimalKeyDown } from '../../utils/format';
+import { formatFcfa, parseDecimalInput } from '../../utils/format';
 import { useToast } from '../../components/Toast';
 import type {
   MenuItem,
@@ -34,6 +34,7 @@ export interface StockRowActions {
   onDeleteStock: (stockId: string) => void;
   onOpenReportDecrease: (stock: StockItem) => void;
   onManualAlert: (stock: StockItem) => void;
+  onOpenTransfer?: (stock: StockItem, direction: 'RAW_TO_CONTROLLED' | 'CONTROLLED_TO_RAW') => void;
 }
 
 function StatusText({
@@ -442,12 +443,11 @@ export function CommercialStocksView({
               <input
                 required
                 type="number"
-                min={1}
-                step={1}
-                inputMode="numeric"
-                onKeyDown={(e) => preventDecimalKeyDown(e)}
+                min={0.001}
+                step="any"
+                inputMode="decimal"
                 value={adjustQty}
-                onChange={(e) => setAdjustQty(parseIntInput(e.target.value, 1, 1))}
+                onChange={(e) => setAdjustQty(parseDecimalInput(e.target.value, 0, 0))}
                 className="mt-1 w-full rounded-lg border border-[var(--rm-border-input)] bg-[var(--rm-surface)] p-2 text-sm tabular-nums"
               />
             </label>
@@ -500,22 +500,81 @@ export function RawMaterialsValuationView({
   sectionFilter: 'ALL' | StockSection;
   setSectionFilter: (s: 'ALL' | StockSection) => void;
   actions: StockRowActions;
-  onOpenAddRaw: (defaultCategory: 'CONTROLLED_COMPONENT' | 'PREP_INGREDIENT') => void;
+  onOpenAddRaw: (
+    defaultCategory: 'RAW_BULK_KITCHEN' | 'CONTROLLED_COMPONENT' | 'PREP_INGREDIENT',
+  ) => void;
   addFormSlot?: React.ReactNode;
 }) {
   const { t } = useTranslation();
-  const [categoryFilter, setCategoryFilter] = useState<'ALL' | 'CONTROLLED' | 'PREPARATION'>(
-    'ALL',
-  );
+  const [categoryFilter, setCategoryFilter] = useState<
+    'ALL' | 'RAW_BULK' | 'CONTROLLED' | 'PREPARATION'
+  >('ALL');
   const [search, setSearch] = useState('');
 
+  const kitchenRawBulkStocks = useMemo(
+    () =>
+      rawMaterials.filter(
+        (s) => (s.stockSection || 'KITCHEN') === 'KITCHEN' && s.kitchenStockType === 'RAW_BULK',
+      ),
+    [rawMaterials],
+  );
+  const kitchenControlledStocks = useMemo(
+    () =>
+      rawMaterials.filter(
+        (s) =>
+          (s.stockSection || 'KITCHEN') === 'KITCHEN' &&
+          s.kitchenStockType !== 'RAW_BULK' &&
+          !s.manualTracking,
+      ),
+    [rawMaterials],
+  );
+  const beverageComponentStocks = useMemo(
+    () => rawMaterials.filter((s) => s.stockSection === 'BEVERAGE'),
+    [rawMaterials],
+  );
   const controlledStocks = useMemo(
-    () => rawMaterials.filter((s) => !s.manualTracking),
+    () => rawMaterials.filter((s) => !s.manualTracking && s.kitchenStockType !== 'RAW_BULK'),
     [rawMaterials],
   );
   const prepStocks = useMemo(
     () => rawMaterials.filter((s) => Boolean(s.manualTracking)),
     [rawMaterials],
+  );
+
+  const kitchenRawBulkValueXof = useMemo(
+    () =>
+      valuation?.kitchenRawBulk?.totalValueXof ??
+      Math.round(
+        kitchenRawBulkStocks.reduce(
+          (sum, s) => sum + Math.max(0, s.quantity) * Math.max(0, s.unitCostXof),
+          0,
+        ),
+      ),
+    [valuation, kitchenRawBulkStocks],
+  );
+
+  const kitchenControlledValueXof = useMemo(
+    () =>
+      valuation?.kitchenControlled?.totalValueXof ??
+      Math.round(
+        kitchenControlledStocks.reduce(
+          (sum, s) => sum + Math.max(0, s.quantity) * Math.max(0, s.unitCostXof),
+          0,
+        ),
+      ),
+    [valuation, kitchenControlledStocks],
+  );
+
+  const beverageValueXof = useMemo(
+    () =>
+      valuation?.beverage?.totalValueXof ??
+      Math.round(
+        beverageComponentStocks.reduce(
+          (sum, s) => sum + Math.max(0, s.quantity) * Math.max(0, s.unitCostXof),
+          0,
+        ),
+      ),
+    [valuation, beverageComponentStocks],
   );
 
   const controlledValueXof = useMemo(
@@ -542,7 +601,7 @@ export function RawMaterialsValuationView({
     [valuation, prepStocks],
   );
 
-  const rawTotalValueXof = controlledValueXof + prepValueXof;
+  const rawTotalValueXof = kitchenRawBulkValueXof + controlledValueXof + prepValueXof;
   const globalTotalValueXof = rawTotalValueXof + commercialValueXof;
 
   const query = search.trim().toLowerCase();
@@ -550,7 +609,18 @@ export function RawMaterialsValuationView({
   const rows = useMemo(() => {
     return rawMaterials
       .filter((s) => {
-        if (categoryFilter === 'CONTROLLED' && s.manualTracking) return false;
+        if (
+          categoryFilter === 'RAW_BULK' &&
+          !((s.stockSection || 'KITCHEN') === 'KITCHEN' && s.kitchenStockType === 'RAW_BULK')
+        ) {
+          return false;
+        }
+        if (
+          categoryFilter === 'CONTROLLED' &&
+          (s.manualTracking || s.kitchenStockType === 'RAW_BULK')
+        ) {
+          return false;
+        }
         if (categoryFilter === 'PREPARATION' && !s.manualTracking) return false;
         if (sectionFilter !== 'ALL' && (s.stockSection || 'KITCHEN') !== sectionFilter) {
           return false;
@@ -577,35 +647,35 @@ export function RawMaterialsValuationView({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 rounded-xl border border-[var(--rm-border)] bg-[var(--rm-surface)] p-4">
           <div className="space-y-0.5">
             <p className="text-[11px] font-medium text-[var(--rm-ink-muted)]">
-              Stock contrôlé ({controlledStocks.length} réf.)
+              Stock brut cuisine ({kitchenRawBulkStocks.length} réf.)
             </p>
             <p className="text-lg font-bold text-[var(--rm-ink)] tabular-nums">
-              {formatFcfa(controlledValueXof)}
+              {formatFcfa(kitchenRawBulkValueXof)}
             </p>
-            <p className="text-[11px] text-teal-700 dark:text-teal-300">
-              Poulets, poissons, viandes, boissons · déduit auto
+            <p className="text-[11px] text-[var(--rm-ink-muted)]">
+              Réserve globale · non liée aux fiches plats
             </p>
           </div>
           <div className="space-y-0.5 sm:border-l sm:border-[var(--rm-border-subtle)] sm:pl-4">
             <p className="text-[11px] font-medium text-[var(--rm-ink-muted)]">
-              Ingrédients préparation ({prepStocks.length} réf.)
+              Stock contrôlé cuisine ({kitchenControlledStocks.length} réf.)
             </p>
             <p className="text-lg font-bold text-[var(--rm-ink)] tabular-nums">
-              {formatFcfa(prepValueXof)}
+              {formatFcfa(kitchenControlledValueXof)}
             </p>
-            <p className="text-[11px] text-[#B45309] dark:text-amber-300">
-              Piment, huile, oignon, tomate, sel · suivi manuel
+            <p className="text-[11px] text-teal-700 dark:text-teal-300">
+              Repas du jour · doté depuis brut · déduit auto
             </p>
           </div>
           <div className="space-y-0.5 lg:border-l lg:border-[var(--rm-border-subtle)] lg:pl-4">
             <p className="text-[11px] font-medium text-[var(--rm-ink-muted)]">
-              Total Matières premières ({rawMaterials.length})
+              Stock boissons & bar ({beverageComponentStocks.length} réf.)
             </p>
             <p className="text-lg font-bold text-[#14B8A6] tabular-nums">
-              {formatFcfa(rawTotalValueXof)}
+              {formatFcfa(beverageValueXof)}
             </p>
             <p className="text-[11px] text-[var(--rm-ink-muted)]">
-              Valorisation au prix d’achat unitaire
+              Distinct des stocks cuisine
             </p>
           </div>
           <div className="space-y-0.5 sm:border-l sm:border-[var(--rm-border-subtle)] sm:pl-4">
@@ -616,7 +686,7 @@ export function RawMaterialsValuationView({
               {formatFcfa(globalTotalValueXof)}
             </p>
             <p className="text-[11px] text-[var(--rm-ink-muted)]">
-              Plats/boissons + matières premières
+              Brut + contrôlé + prép. ({prepStocks.length}) + commercial
             </p>
           </div>
         </div>
@@ -624,10 +694,14 @@ export function RawMaterialsValuationView({
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex p-1 rounded-xl bg-[var(--rm-surface)] border border-[var(--rm-border)] gap-1">
+          <div className="inline-flex p-1 rounded-xl bg-[var(--rm-surface)] border border-[var(--rm-border)] gap-1 overflow-x-auto max-w-full">
             {(
               [
                 { id: 'ALL', label: t('uiMenus.rawSubtabs.all', { count: rawMaterials.length }) },
+                {
+                  id: 'RAW_BULK',
+                  label: t('uiMenus.rawSubtabs.rawBulk', { count: kitchenRawBulkStocks.length }),
+                },
                 {
                   id: 'CONTROLLED',
                   label: t('uiMenus.rawSubtabs.controlled', { count: controlledStocks.length }),
@@ -641,7 +715,7 @@ export function RawMaterialsValuationView({
               <button
                 key={cat.id}
                 type="button"
-                data-testid={`raw-subtab-${cat.id === 'ALL' ? 'valuation' : cat.id === 'CONTROLLED' ? 'controlled' : 'preparation'}`}
+                data-testid={`raw-subtab-${cat.id === 'ALL' ? 'valuation' : cat.id === 'RAW_BULK' ? 'raw-bulk' : cat.id === 'CONTROLLED' ? 'controlled' : 'preparation'}`}
                 onClick={() => setCategoryFilter(cat.id)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                   categoryFilter === cat.id
@@ -710,9 +784,11 @@ export function RawMaterialsValuationView({
             type="button"
             onClick={() =>
               onOpenAddRaw(
-                categoryFilter === 'PREPARATION'
-                  ? 'PREP_INGREDIENT'
-                  : 'CONTROLLED_COMPONENT',
+                categoryFilter === 'RAW_BULK'
+                  ? 'RAW_BULK_KITCHEN'
+                  : categoryFilter === 'PREPARATION'
+                    ? 'PREP_INGREDIENT'
+                    : 'CONTROLLED_COMPONENT',
               )
             }
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#FF8738] hover:bg-[#F07322] text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
@@ -747,6 +823,8 @@ export function RawMaterialsValuationView({
             {rows.map(({ stock, lineValueXof }) => {
               const critical = stock.quantity <= stock.minThreshold;
               const isPrep = Boolean(stock.manualTracking);
+              const isBeverage = stock.stockSection === 'BEVERAGE';
+              const isRawBulk = !isBeverage && stock.kitchenStockType === 'RAW_BULK';
               const share =
                 rawTotalValueXof > 0
                   ? Math.round((lineValueXof / rawTotalValueXof) * 1000) / 10
@@ -754,6 +832,7 @@ export function RawMaterialsValuationView({
               return (
                 <tr
                   key={stock.id}
+                  data-testid={`stock-row-${stock.id}`}
                   className="hover:bg-[var(--rm-surface-hover)] transition-colors"
                 >
                   <td className="px-4 py-3">
@@ -766,7 +845,8 @@ export function RawMaterialsValuationView({
                       </span>
                     </div>
                     <p className="text-xs text-[var(--rm-ink-muted)]">
-                      {stock.stockSection === 'BEVERAGE' ? 'Bar / Boissons' : 'Cuisine'}
+                      {isBeverage ? 'Boissons & Bar (distinct)' : 'Cuisine'}
+                      {stock.sourceStockName ? ` · Issu de ${stock.sourceStockName}` : ''}
                       {stock.supplierName ? ` · ${stock.supplierName}` : ''}
                       {(stock.usedInRecipesCount ?? 0) > 0
                         ? ` · ${stock.usedInRecipesCount} recette(s)`
@@ -776,12 +856,24 @@ export function RawMaterialsValuationView({
                   <td className="px-4 py-3 whitespace-nowrap">
                     <span
                       className={`text-xs font-semibold ${
-                        isPrep
-                          ? 'text-[#B45309] dark:text-amber-300'
-                          : 'text-teal-700 dark:text-teal-300'
+                        isRawBulk
+                          ? 'text-[var(--rm-ink)]'
+                          : isPrep
+                            ? 'text-[#B45309] dark:text-amber-300'
+                            : isBeverage
+                              ? 'text-sky-700 dark:text-sky-300'
+                              : 'text-teal-700 dark:text-teal-300'
                       }`}
                     >
-                      {isPrep ? 'Préparation · Manuel' : 'Stock contrôlé · Déduit auto'}
+                      {isBeverage
+                        ? isPrep
+                          ? 'Boissons · Suivi manuel'
+                          : 'Stock boissons · Déduit auto'
+                        : isRawBulk
+                          ? 'Stock brut cuisine · Non lié aux plats'
+                          : isPrep
+                            ? 'Préparation cuisine · Manuel'
+                            : 'Stock contrôlé cuisine · Repas du jour'}
                     </span>
                   </td>
                   <td
@@ -839,6 +931,26 @@ export function RawMaterialsValuationView({
                       )}
                       {actions.canWriteStocks && (
                         <>
+                          {!isBeverage && !isPrep && actions.onOpenTransfer && (
+                            <button
+                              type="button"
+                              data-testid={`transfer-stock-${stock.id}`}
+                              title={
+                                isRawBulk
+                                  ? 'Transférer vers le stock contrôlé (repas du jour)'
+                                  : 'Remettre le reste dans le stock brut cuisine'
+                              }
+                              onClick={() =>
+                                actions.onOpenTransfer!(
+                                  stock,
+                                  isRawBulk ? 'RAW_TO_CONTROLLED' : 'CONTROLLED_TO_RAW',
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-[var(--rm-border)] px-2 py-1 text-xs font-semibold text-[#14B8A6] hover:border-[#14B8A6] cursor-pointer"
+                            >
+                              <span>{isRawBulk ? '→ Contrôlé' : '↩ Brut'}</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             title="Approvisionner (+)"
@@ -884,13 +996,17 @@ export function RawMaterialsValuationView({
                             <Pencil className="w-3.5 h-3.5" />
                           </button>
                           {actions.confirmDeleteStockId === stock.id ? (
-                            <span className="inline-flex items-center gap-1 ml-1">
+                            <span
+                              className="inline-flex items-center gap-1 ml-1"
+                              title="Supprimer ce stock détache les fiches recettes liées sans supprimer vos plats du menu"
+                            >
                               <button
                                 type="button"
+                                data-testid={`confirm-delete-stock-${stock.id}`}
                                 onClick={() => void actions.onDeleteStock(stock.id)}
                                 className="px-2 py-0.5 rounded bg-[#E05252] text-white text-[11px] font-semibold cursor-pointer"
                               >
-                                Confirmer
+                                {(stock.usedInRecipesCount ?? 0) > 0 ? 'Détacher & Suppr.' : 'Confirmer'}
                               </button>
                               <button
                                 type="button"
@@ -903,6 +1019,7 @@ export function RawMaterialsValuationView({
                           ) : (
                             <button
                               type="button"
+                              data-testid={`delete-stock-${stock.id}`}
                               onClick={() => actions.setConfirmDeleteStockId(stock.id)}
                               aria-label={`Supprimer ${stock.name}`}
                               className="p-1 text-[#E05252] hover:opacity-80 cursor-pointer"

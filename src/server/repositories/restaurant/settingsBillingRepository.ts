@@ -130,6 +130,7 @@ export class SettingsBillingRepository extends BaseRepository {
       .first());
     const menuRow = (await conn('menu_items')
       .where('restaurant_id', rid)
+      .whereNull('deleted_at')
       .count<{ c: number | string }>('* as c')
       .first());
 

@@ -18,8 +18,10 @@ import { useTranslation } from 'react-i18next';
 import { ResilientImage } from '../../components/ResilientImage';
 import {
   normalizeSearchText,
+  parseDecimalInput,
   parseIntInput,
   preventDecimalKeyDown,
+  sanitizeDecimalInputText,
   sanitizeDigitsOnly,
 } from '../../utils/format';
 import {
@@ -161,13 +163,13 @@ export function MenuItemSheetModal({
         editingItem.stockQuantity !== undefined;
       setStockQuantityInput(
         hasStockQty
-          ? String(Math.max(0, Math.trunc(Number(editingItem.stockQuantity))))
+          ? String(Math.max(0, Number(editingItem.stockQuantity) || 0))
           : editingItem.stockTrackingEnabled
             ? '0'
             : '',
       );
       setStockQuantityDirty(false);
-      setStockMinQuantity(Math.max(0, Math.trunc(Number(editingItem.stockMinQuantity ?? 0))));
+      setStockMinQuantity(Math.max(0, Number(editingItem.stockMinQuantity ?? 0) || 0));
       setSortOrder(Math.max(0, Math.trunc(Number(editingItem.sortOrder ?? 10))));
 
       const loadedPortions: DraftPortionRow[] = (editingItem.portions || []).map(
@@ -468,7 +470,7 @@ export function MenuItemSheetModal({
 
       const hasStockQtyEntered = stockQuantityInput.trim() !== '';
       const parsedStockQty = hasStockQtyEntered
-        ? parseIntInput(stockQuantityInput, 0, 0)
+        ? parseDecimalInput(stockQuantityInput, 0, 0)
         : null;
       const shouldTrackStock = hasStockQtyEntered
         ? true
@@ -490,7 +492,7 @@ export function MenuItemSheetModal({
           ...(hasStockQtyEntered && (!editingItem || stockQuantityDirty)
             ? { stockQuantity: parsedStockQty }
             : {}),
-          stockMinQuantity: Math.max(0, Math.trunc(Number(stockMinQuantity) || 0)),
+          stockMinQuantity: Math.max(0, Math.round((Number(stockMinQuantity) || 0) * 1000) / 1000),
           sortOrder: Math.max(0, Math.trunc(Number(sortOrder) || 0)),
           portions: validPortions.map(({ idx: _idx, ...rest }) => rest),
           options: options
@@ -1041,14 +1043,13 @@ export function MenuItemSheetModal({
                       <input
                         type="number"
                         min={0}
-                        step={1}
-                        inputMode="numeric"
-                        onKeyDown={(e) => preventDecimalKeyDown(e)}
+                        step="any"
+                        inputMode="decimal"
                         data-testid="item-stock-qty-input"
                         value={stockQuantityInput}
                         placeholder="Ex: 25"
                         onChange={(e) => {
-                          setStockQuantityInput(sanitizeDigitsOnly(e.target.value));
+                          setStockQuantityInput(sanitizeDecimalInputText(e.target.value));
                           setStockQuantityDirty(true);
                         }}
                         className="w-full px-3 py-2 rounded-lg border border-[var(--rm-border-input)] bg-[var(--rm-surface)] text-[var(--rm-ink)] text-sm tabular-nums"
@@ -1062,13 +1063,12 @@ export function MenuItemSheetModal({
                       <input
                         type="number"
                         min={0}
-                        step={1}
-                        inputMode="numeric"
-                        onKeyDown={(e) => preventDecimalKeyDown(e)}
+                        step="any"
+                        inputMode="decimal"
                         data-testid="item-stock-min-input"
                         value={stockMinQuantity}
                         onChange={(e) =>
-                          setStockMinQuantity(parseIntInput(e.target.value, 0, 0))
+                          setStockMinQuantity(parseDecimalInput(e.target.value, 0, 0))
                         }
                         className="w-full px-3 py-2 rounded-lg border border-[var(--rm-border-input)] bg-[var(--rm-surface)] text-[var(--rm-ink)] text-sm tabular-nums"
                       />

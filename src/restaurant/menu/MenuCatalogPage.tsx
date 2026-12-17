@@ -158,6 +158,13 @@ export function MenuCatalogPage() {
       notify('Sélectionnez un produit ou ingrédient.', 'error');
       return;
     }
+    if ((picked.stockSection || 'KITCHEN') === 'KITCHEN' && picked.kitchenStockType === 'RAW_BULK') {
+      notify(
+        'Le stock brut cuisine ne peut pas être lié directement à une fiche plat. Transférez-le d’abord vers le stock contrôlé.',
+        'error',
+      );
+      return;
+    }
     const isPrep = Boolean(picked.manualTracking);
     const effectiveOptional = isPrep || addIsOptional;
     const qty = Math.max(0, Number(addQty || 0));
@@ -283,7 +290,10 @@ export function MenuCatalogPage() {
       await apiFetch(`/api/restaurant/menu/items/${itemId}`, {
         method: 'DELETE',
       });
-      notify('Article supprimé du catalogue.', 'info');
+      notify(
+        'Plat retiré du catalogue. Ses ingrédients et stocks contrôlés restent conservés pour d’autres plats.',
+        'info',
+      );
       setConfirmDeleteItemId(null);
       load();
     } catch (err) {
@@ -1050,13 +1060,14 @@ export function MenuCatalogPage() {
                           : t('menu.setAvailableBtn')}
                       </button>
                       {confirmDeleteItemId === item.id ? (
-                        <div className="inline-flex items-center gap-1">
+                        <div className="inline-flex items-center gap-1" title="Le plat sera retiré mais ses ingrédients restent disponibles pour d’autres plats">
                           <button
                             type="button"
+                            data-testid={`confirm-delete-item-btn-${item.id}`}
                             onClick={() => void handleDeleteItem(item.id)}
                             className="px-2 py-1 rounded bg-[#E05252] text-white text-[11px] font-semibold cursor-pointer"
                           >
-                            Confirmer
+                            Retirer du menu
                           </button>
                           <button
                             type="button"

@@ -311,6 +311,9 @@ export class RestaurantRepository extends BaseRepository {
   findStockById(stockId: string, rid: string, trx?: Knex | Knex.Transaction) {
     return this.suppliersAlerts.findStockById(stockId, rid, trx);
   }
+  findLinkedControlledStockForBulk(bulkStockId: string, rid: string, trx?: Knex | Knex.Transaction) {
+    return this.suppliersAlerts.findLinkedControlledStockForBulk(bulkStockId, rid, trx);
+  }
   updateStockItem(stockId: string, rid: string, updates: Parameters<SuppliersAlertsRepository['updateStockItem']>[2], trx?: Knex | Knex.Transaction) {
     return this.suppliersAlerts.updateStockItem(stockId, rid, updates, trx);
   }

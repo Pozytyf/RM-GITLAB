@@ -187,6 +187,12 @@ export async function updateMenuItemRecipe(
       if (!stock) {
         throw new AppError(404, 'Ingrédient introuvable pour cet établissement.');
       }
+      if (stock.stock_section === 'KITCHEN' && stock.kitchen_stock_type === 'RAW_BULK') {
+        throw new AppError(
+          400,
+          `« ${stock.name} » fait partie du stock brut cuisine (global). Transférez une quantité vers le stock contrôlé pour l’associer à un plat.`,
+        );
+      }
       const isOpt = Boolean(row.isOptional) || Boolean(stock.manual_tracking);
       const rawQty =
         row.quantityPerUnit === undefined || row.quantityPerUnit === null || row.quantityPerUnit === ''
@@ -365,8 +371,8 @@ export async function createMenuItem(auth: AuthContext, body: Record<string, unk
     stockQuantity !== '';
   if (hasExplicitQuantity) {
     const parsedQty = Number(stockQuantity);
-    if (!Number.isFinite(parsedQty) || !Number.isInteger(parsedQty) || parsedQty < 0) {
-      throw new AppError(400, 'La quantité en stock doit être un nombre entier positif ou nul.');
+    if (!Number.isFinite(parsedQty) || parsedQty < 0) {
+      throw new AppError(400, 'La quantité en stock doit être positive ou nulle.');
     }
   }
   const hasExplicitMin =
@@ -375,8 +381,8 @@ export async function createMenuItem(auth: AuthContext, body: Record<string, unk
     stockMinQuantity !== '';
   if (hasExplicitMin) {
     const parsedMin = Number(stockMinQuantity);
-    if (!Number.isFinite(parsedMin) || !Number.isInteger(parsedMin) || parsedMin < 0) {
-      throw new AppError(400, 'Le seuil d’alerte stock doit être un nombre entier positif ou nul.');
+    if (!Number.isFinite(parsedMin) || parsedMin < 0) {
+      throw new AppError(400, 'Le seuil d’alerte stock doit être positif ou nul.');
     }
   }
   const tracking =
@@ -385,10 +391,10 @@ export async function createMenuItem(auth: AuthContext, body: Record<string, unk
       : hasExplicitQuantity;
   const initialQty = tracking
     ? hasExplicitQuantity
-      ? Number(stockQuantity)
+      ? roundStockQty(Number(stockQuantity))
       : 0
     : null;
-  const minQty = tracking ? (hasExplicitMin ? Number(stockMinQuantity) : 0) : 0;
+  const minQty = tracking ? (hasExplicitMin ? roundStockQty(Number(stockMinQuantity)) : 0) : 0;
   const requestedStockId =
     typeof stockId === 'string' && stockId.trim() ? stockId.trim() : null;
 
@@ -408,6 +414,12 @@ export async function createMenuItem(auth: AuthContext, body: Record<string, unk
         const existingStock = await restaurantRepository.findStockById(linkedStockId, rid, trx);
         if (!existingStock) {
           throw new AppError(404, 'Stock lié introuvable.');
+        }
+        if (existingStock.stock_section === 'KITCHEN' && existingStock.kitchen_stock_type === 'RAW_BULK') {
+          throw new AppError(
+            400,
+            `« ${existingStock.name} » est un stock brut cuisine et ne peut pas être lié directement au catalogue.`,
+          );
         }
         await restaurantRepository.syncProductStockMetadata(
           linkedStockId,
@@ -501,6 +513,12 @@ export async function createMenuItem(auth: AuthContext, body: Record<string, unk
         if (!stock) {
           throw new AppError(404, 'Ingrédient introuvable pour cet établissement.');
         }
+        if (stock.stock_section === 'KITCHEN' && stock.kitchen_stock_type === 'RAW_BULK') {
+          throw new AppError(
+            400,
+            `« ${stock.name} » fait partie du stock brut cuisine (global). Transférez une quantité vers le stock contrôlé pour l’associer à un plat.`,
+          );
+        }
         const isOpt = Boolean(row.isOptional) || Boolean(stock.manual_tracking);
         const rawQty =
           row.quantityPerUnit === undefined || row.quantityPerUnit === null || row.quantityPerUnit === ''
@@ -564,10 +582,11 @@ export async function addMenuItemStock(
   body: Record<string, unknown>,
 ) {
   const rid = auth.restaurantId!;
-  const qty = Number(body?.quantity);
-  if (!Number.isFinite(qty) || !Number.isInteger(qty) || qty <= 0) {
-    throw new AppError(400, 'La quantité à ajouter doit être un nombre entier positif.');
+  const rawQty = Number(body?.quantity);
+  if (!Number.isFinite(rawQty) || rawQty <= 0) {
+    throw new AppError(400, 'La quantité à ajouter doit être strictement positive.');
   }
+  const qty = roundStockQty(rawQty);
   const reason =
     typeof body?.reason === 'string' && body.reason.trim()
       ? body.reason.trim().slice(0, 240)
@@ -617,10 +636,10 @@ export async function adjustMenuItemStock(
       : body?.direction === 'OUT'
         ? -Math.abs(Number(body?.quantity))
         : Math.abs(Number(body?.quantity));
-  if (!Number.isFinite(rawDelta) || !Number.isInteger(rawDelta) || rawDelta === 0) {
-    throw new AppError(400, 'La variation de stock doit être un nombre entier non nul.');
+  if (!Number.isFinite(rawDelta) || rawDelta === 0) {
+    throw new AppError(400, 'La variation de stock doit être un nombre non nul.');
   }
-  const delta = rawDelta;
+  const delta = roundStockQty(rawDelta);
   const reason =
     typeof body?.reason === 'string' && body.reason.trim().length >= 2
       ? body.reason.trim().slice(0, 240)
@@ -728,11 +747,11 @@ export async function updateMenuItem(
     stockQuantity !== '';
   if (hasStockQtyInput) {
     const parsed = Number(stockQuantity);
-    if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < 0) {
-      throw new AppError(400, 'La quantité en stock doit être un nombre entier positif ou nul.');
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      throw new AppError(400, 'La quantité en stock doit être positive ou nulle.');
     }
   }
-  const cleanStockQty = hasStockQtyInput ? Number(stockQuantity) : undefined;
+  const cleanStockQty = hasStockQtyInput ? roundStockQty(Number(stockQuantity)) : undefined;
   const cleanStockTracking =
     typeof stockTrackingEnabled === 'boolean'
       ? stockTrackingEnabled
@@ -745,11 +764,11 @@ export async function updateMenuItem(
     stockMinQuantity !== '';
   if (hasStockMinInput) {
     const parsedMin = Number(stockMinQuantity);
-    if (!Number.isFinite(parsedMin) || !Number.isInteger(parsedMin) || parsedMin < 0) {
-      throw new AppError(400, 'Le seuil d’alerte stock doit être un nombre entier positif ou nul.');
+    if (!Number.isFinite(parsedMin) || parsedMin < 0) {
+      throw new AppError(400, 'Le seuil d’alerte stock doit être positif ou nul.');
     }
   }
-  const cleanStockMin = hasStockMinInput ? Number(stockMinQuantity) : undefined;
+  const cleanStockMin = hasStockMinInput ? roundStockQty(Number(stockMinQuantity)) : undefined;
 
   let alertStockCandidate: {
     stockId: string;
@@ -900,6 +919,12 @@ export async function updateMenuItem(
         if (!stock) {
           throw new AppError(404, 'Ingrédient introuvable pour cet établissement.');
         }
+        if (stock.stock_section === 'KITCHEN' && stock.kitchen_stock_type === 'RAW_BULK') {
+          throw new AppError(
+            400,
+            `« ${stock.name} » fait partie du stock brut cuisine (global). Transférez une quantité vers le stock contrôlé pour l’associer à un plat.`,
+          );
+        }
         const isOpt = Boolean(row.isOptional) || Boolean(stock.manual_tracking);
         const rawQty =
           row.quantityPerUnit === undefined || row.quantityPerUnit === null || row.quantityPerUnit === ''
@@ -973,13 +998,6 @@ export async function deleteMenuItem(auth: AuthContext, itemId: string) {
     if (!existing) {
       throw new AppError(404, 'Article introuvable.');
     }
-    const refCount = await restaurantRepository.countOrderReferencesForMenuItem(itemId, trx);
-    if (refCount > 0) {
-      throw new AppError(
-        409,
-        'Cet article est lié à des commandes existantes ; désactivez sa disponibilité plutôt que de le supprimer.',
-      );
-    }
     await restaurantRepository.deleteMenuItem(itemId, rid, trx);
     await recordAudit(trx, {
       actorUserId: auth.userId,
@@ -989,8 +1007,9 @@ export async function deleteMenuItem(auth: AuthContext, itemId: string) {
       action: 'MENU_ITEM_DELETED',
       targetType: 'MENU_ITEM',
       targetId: itemId,
-      details: existing.name,
+      details: `${existing.name} (ingrédients et stocks conservés)`,
     });
   });
   broadcastRestaurantEvent(rid, 'menu:updated', { itemId });
+  broadcastRestaurantEvent(rid, 'stock:updated', { unlinkedMenuItemId: itemId });
 }

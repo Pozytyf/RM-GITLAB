@@ -239,6 +239,7 @@ export class OrderingPublicRepository extends BaseRepository {
         'c.active as category_active',
       )
       .where({ 'm.id': menuItemId, 'm.restaurant_id': restaurantId })
+      .whereNull('m.deleted_at')
       .first()) as Record<string, unknown> | undefined;
   }
 

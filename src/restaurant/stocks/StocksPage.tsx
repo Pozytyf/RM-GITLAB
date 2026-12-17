@@ -4,6 +4,7 @@ import {
   Activity,
   AlertTriangle,
   Boxes,
+  ClipboardList,
   Plus,
   RefreshCw,
   Scale,
@@ -21,6 +22,7 @@ import {
   formatDateTimeFr,
   formatFcfa,
   formatTimeFr,
+  parseDecimalInput,
   parseIntInput,
   preventDecimalKeyDown,
 } from '../../utils/format';
@@ -33,7 +35,12 @@ import { StockUnitField } from './StockUnitField';
 import { StockInventoryAuditSection } from './StockInventoryAuditSection';
 import { StockPurchasesSection } from './StockPurchasesSection';
 import { StockAlertsSection } from './StockAlertsSection';
-import { StockModals } from './StockModals';
+import { StockControlSessionsSection } from './StockControlSessionsSection';
+import {
+  StockModals,
+  type EditStockFormState,
+  type KitchenTransferFormState,
+} from './StockModals';
 import {
   CommercialStocksView,
   RawConsumptionAnalyticsSection,
@@ -42,10 +49,12 @@ import {
 } from './StockManagementWorkspace';
 import type {
   InventoryCount,
+  KitchenStockType,
   MenuItem,
   PurchaseOrder,
   RestaurantNotification,
   StockAlertSettings,
+  StockControlOverview,
   StockItem,
   StockSection,
   StockValuationSummary,
@@ -70,6 +79,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [stocks, setStocks] = useState<StockItem[]>([]);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [valuation, setValuation] = useState<StockValuationSummary | null>(null);
+  const [controlOverview, setControlOverview] = useState<StockControlOverview | null>(null);
   const [movements, setMovements] = useState<MovementRow[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
   const [loading, setLoading] = useState(true);
@@ -90,7 +100,11 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
     name: string;
     unit: string;
     stockSection: StockSection;
-    stockCategoryMode: 'CONTROLLED_COMPONENT' | 'PREP_INGREDIENT' | 'SELLABLE_PRODUCT';
+    stockCategoryMode:
+      | 'RAW_BULK_KITCHEN'
+      | 'CONTROLLED_COMPONENT'
+      | 'PREP_INGREDIENT'
+      | 'SELLABLE_PRODUCT';
     priceXof: number;
     quantity: number;
     minThreshold: number;
@@ -98,6 +112,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
     supplierName: string;
     manualTracking: boolean;
     initialPurchase: boolean;
+    sourceStockId: string;
   }>({
     name: '',
     unit: 'kg',
@@ -110,18 +125,11 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
     supplierName: '',
     manualTracking: false,
     initialPurchase: true,
+    sourceStockId: '',
   });
 
   const [editingStock, setEditingStock] = useState<StockItem | null>(null);
-  const [editStockForm, setEditStockForm] = useState<{
-    name: string;
-    unit: string;
-    stockSection: StockSection;
-    minThreshold: number;
-    unitCostXof: number;
-    supplierName: string;
-    manualTracking: boolean;
-  }>({
+  const [editStockForm, setEditStockForm] = useState<EditStockFormState>({
     name: '',
     unit: 'kg',
     stockSection: 'KITCHEN',
@@ -129,12 +137,24 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
     unitCostXof: 2000,
     supplierName: '',
     manualTracking: false,
+    kitchenStockType: 'CONTROLLED',
   });
   const [confirmDeleteStockId, setConfirmDeleteStockId] = useState<string | null>(
     null,
   );
 
   const [moveTarget, setMoveTarget] = useState<StockItem | null>(null);
+  const [transferTarget, setTransferTarget] = useState<StockItem | null>(null);
+  const [transferForm, setTransferForm] = useState<KitchenTransferFormState>({
+    direction: 'RAW_TO_CONTROLLED',
+    targetStockId: '',
+    quantity: 1,
+    unit: 'kg',
+    reason: '',
+    createControlledIfMissing: true,
+  });
+  const [savingTransfer, setSavingTransfer] = useState(false);
+
   const [reportTarget, setReportTarget] = useState<StockItem | null>(null);
   const [reportForm, setReportForm] = useState({ quantity: 1, reason: '' });
   const [moveForm, setMoveForm] = useState({
@@ -160,6 +180,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [countNotes, setCountNotes] = useState('');
   const [countDraftQty, setCountDraftQty] = useState<Record<string, string>>({});
   const [savingCount, setSavingCount] = useState(false);
+  const [validatingCountId, setValidatingCountId] = useState<string | null>(null);
 
   const [wasteTarget, setWasteTarget] = useState<StockItem | null>(null);
   const [wasteForm, setWasteForm] = useState<{
@@ -201,8 +222,9 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
             '/api/restaurant/inventory-counts',
           )
         : Promise.resolve({ counts: [] as InventoryCount[] }),
+      apiFetch<StockControlOverview>('/api/restaurant/stock-control-sessions'),
     ])
-      .then(([s, m, a, po, cnt]) => {
+      .then(([s, m, a, po, cnt, scs]) => {
         setStocks(s.stocks);
         setValuation(s.valuation ?? null);
         setMovements(s.movements);
@@ -211,6 +233,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
         setRecentAlerts(a.recentAlerts);
         setPurchaseOrders(po.purchaseOrders);
         setInventoryCounts(cnt.counts);
+        setControlOverview(scs);
       })
       .catch((err) => {
         setLoadError(
@@ -229,17 +252,23 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
   }, [load]);
 
   const openAddFormWithMode = (
-    mode: 'CONTROLLED_COMPONENT' | 'PREP_INGREDIENT' | 'SELLABLE_PRODUCT',
+    mode:
+      | 'RAW_BULK_KITCHEN'
+      | 'CONTROLLED_COMPONENT'
+      | 'PREP_INGREDIENT'
+      | 'SELLABLE_PRODUCT',
   ) => {
     setNewStock({
       name: '',
       unit: mode === 'SELLABLE_PRODUCT' ? 'bouteille' : 'kg',
       stockSection:
-        mode === 'SELLABLE_PRODUCT'
-          ? 'BEVERAGE'
-          : sectionFilter === 'BEVERAGE'
+        mode === 'RAW_BULK_KITCHEN'
+          ? 'KITCHEN'
+          : mode === 'SELLABLE_PRODUCT'
             ? 'BEVERAGE'
-            : 'KITCHEN',
+            : sectionFilter === 'BEVERAGE'
+              ? 'BEVERAGE'
+              : 'KITCHEN',
       stockCategoryMode: mode,
       priceXof: 0,
       quantity: 10,
@@ -248,6 +277,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
       supplierName: '',
       manualTracking: mode === 'PREP_INGREDIENT',
       initialPurchase: mode !== 'SELLABLE_PRODUCT',
+      sourceStockId: '',
     });
     setShowAdd(true);
   };
@@ -257,14 +287,28 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
     try {
       const stockKind: 'COMPONENT' | 'PRODUCT' =
         newStock.stockCategoryMode === 'SELLABLE_PRODUCT' ? 'PRODUCT' : 'COMPONENT';
+      const isRawBulk =
+        newStock.stockCategoryMode === 'RAW_BULK_KITCHEN' &&
+        newStock.stockSection === 'KITCHEN';
       const isPrep = newStock.stockCategoryMode === 'PREP_INGREDIENT';
+      const kitchenStockType: KitchenStockType | null =
+        newStock.stockSection === 'KITCHEN' && stockKind === 'COMPONENT'
+          ? isRawBulk
+            ? 'RAW_BULK'
+            : 'CONTROLLED'
+          : null;
       await apiFetch('/api/restaurant/stocks', {
         method: 'POST',
         body: JSON.stringify({
           name: newStock.name,
           unit: newStock.unit,
-          stockSection: newStock.stockSection,
+          stockSection: isRawBulk ? 'KITCHEN' : newStock.stockSection,
           stockKind,
+          kitchenStockType,
+          sourceStockId:
+            kitchenStockType === 'CONTROLLED' && newStock.sourceStockId
+              ? newStock.sourceStockId
+              : null,
           manualTracking: isPrep,
           initialPurchase: stockKind === 'COMPONENT' ? newStock.initialPurchase : false,
           priceXof:
@@ -291,15 +335,20 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
   };
 
   const openEditStock = (st: StockItem) => {
+    const sec = st.stockSection || 'KITCHEN';
     setEditingStock(st);
     setEditStockForm({
       name: st.name,
       unit: st.unit,
-      stockSection: st.stockSection || 'KITCHEN',
-      minThreshold: Math.max(0, Math.trunc(Number(st.minThreshold) || 0)),
+      stockSection: sec,
+      minThreshold: Math.max(0, Number(st.minThreshold) || 0),
       unitCostXof: Math.max(0, Math.round(Number(st.unitCostXof) || 0)),
       supplierName: st.supplierName || '',
       manualTracking: Boolean(st.manualTracking),
+      kitchenStockType:
+        sec === 'BEVERAGE' || st.stockKind === 'PRODUCT'
+          ? null
+          : st.kitchenStockType || 'CONTROLLED',
     });
   };
 
@@ -307,6 +356,14 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
     e.preventDefault();
     if (!editingStock) return;
     try {
+      const payload = {
+        ...editStockForm,
+        kitchenStockType:
+          editStockForm.stockSection === 'BEVERAGE' ||
+          editingStock.stockKind === 'PRODUCT'
+            ? null
+            : editStockForm.kitchenStockType || 'CONTROLLED',
+      };
       const res = await apiFetch<{
         ok: boolean;
         alertTriggered?: boolean;
@@ -314,7 +371,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
         emailError?: string;
       }>(`/api/restaurant/stocks/${editingStock.id}`, {
         method: 'PATCH',
-        body: JSON.stringify(editStockForm),
+        body: JSON.stringify(payload),
       });
       if (res.alertTriggered) {
         if (res.emailStatus === 'FAILED') {
@@ -343,11 +400,72 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
       await apiFetch(`/api/restaurant/stocks/${stockId}`, {
         method: 'DELETE',
       });
-      notify('Article supprimé.', 'info');
+      notify(
+        'Stock supprimé. Les fiches techniques liées ont été détachées sans supprimer vos plats du catalogue.',
+        'info',
+      );
       setConfirmDeleteStockId(null);
       load();
     } catch (err) {
       notify(err instanceof Error ? err.message : t('menu.errorGeneric'), 'error');
+    }
+  };
+
+  const openTransferModal = (
+    st: StockItem,
+    direction: 'RAW_TO_CONTROLLED' | 'CONTROLLED_TO_RAW',
+  ) => {
+    setTransferTarget(st);
+    setTransferForm({
+      direction,
+      targetStockId: direction === 'CONTROLLED_TO_RAW' ? st.sourceStockId || '' : '',
+      quantity: 1,
+      unit: st.unit,
+      reason:
+        direction === 'RAW_TO_CONTROLLED'
+          ? 'Dotation confection repas du jour'
+          : 'Retour surplus fin de service vers stock brut',
+      createControlledIfMissing: direction === 'RAW_TO_CONTROLLED',
+    });
+  };
+
+  const handleKitchenTransfer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!transferTarget) return;
+    setSavingTransfer(true);
+    try {
+      const payload = {
+        sourceStockId: transferTarget.id,
+        targetStockId: transferForm.targetStockId || undefined,
+        direction: transferForm.direction,
+        quantity: transferForm.quantity,
+        unit: transferForm.unit || transferTarget.unit,
+        reason:
+          transferForm.reason.trim() ||
+          (transferForm.direction === 'RAW_TO_CONTROLLED'
+            ? 'Transfert stock brut vers stock contrôlé'
+            : 'Remise surplus vers stock brut'),
+        createControlledIfMissing:
+          transferForm.direction === 'RAW_TO_CONTROLLED' && !transferForm.targetStockId,
+      };
+      const res = await apiFetch<{
+        targetStockName: string;
+        targetAddedQty: number;
+        targetUnit: string;
+      }>('/api/restaurant/stocks/kitchen-transfer', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      notify(
+        `Transfert effectué : +${res.targetAddedQty} ${res.targetUnit} vers « ${res.targetStockName} ».`,
+        'success',
+      );
+      setTransferTarget(null);
+      load();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t('menu.errorGeneric'), 'error');
+    } finally {
+      setSavingTransfer(false);
     }
   };
 
@@ -360,7 +478,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
       movementType,
       quantity:
         movementType === 'INVENTORY'
-          ? Math.max(0, Math.trunc(st.quantity))
+          ? Math.max(0, Number(st.quantity) || 0)
           : 1,
       reason:
         movementType === 'IN'
@@ -546,9 +664,10 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
     try {
       const lines = scopedCountStocks.map((st) => ({
         stockId: st.id,
-        countedQty: Math.max(
+        countedQty: parseDecimalInput(
+          countDraftQty[st.id] ?? String(st.quantity),
           0,
-          Math.trunc(Number(countDraftQty[st.id] ?? st.quantity) || 0),
+          0,
         ),
       }));
       await apiFetch('/api/restaurant/inventory-counts', {
@@ -557,12 +676,13 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
           title: countTitle.trim() || buildCountTitleForSection(countSection),
           stockSection: countSection,
           notes: countNotes.trim(),
+          validateImmediately: false,
           lines,
         }),
       });
       notify(
-        'Session d’inventaire validée : stocks théoriques réajustés.',
-        'success',
+        'Comptage physique enregistré. Cliquez sur « Valider le stock en présence » pour ajuster les stocks.',
+        'info',
       );
       setShowCountForm(false);
       load();
@@ -570,6 +690,24 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
       notify(err instanceof Error ? err.message : t('menu.errorGeneric'), 'error');
     } finally {
       setSavingCount(false);
+    }
+  };
+
+  const handleValidateInventoryCount = async (countId: string) => {
+    setValidatingCountId(countId);
+    try {
+      await apiFetch(`/api/restaurant/inventory-counts/${countId}/validate`, {
+        method: 'POST',
+      });
+      notify(
+        'Stock en présence validé : les quantités théoriques et le menu ont été mis à jour.',
+        'success',
+      );
+      load();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t('menu.errorGeneric'), 'error');
+    } finally {
+      setValidatingCountId(null);
     }
   };
 
@@ -784,8 +922,15 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
     () => stocks.filter((s) => (s.stockKind || 'COMPONENT') === 'COMPONENT'),
     [stocks],
   );
+  const kitchenRawBulkStocks = useMemo(
+    () =>
+      rawMaterials.filter(
+        (s) => (s.stockSection || 'KITCHEN') === 'KITCHEN' && s.kitchenStockType === 'RAW_BULK',
+      ),
+    [rawMaterials],
+  );
   const controlledStocks = useMemo(
-    () => rawMaterials.filter((s) => !s.manualTracking),
+    () => rawMaterials.filter((s) => !s.manualTracking && s.kitchenStockType !== 'RAW_BULK'),
     [rawMaterials],
   );
   const prepStocks = useMemo(
@@ -800,6 +945,17 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
     ).length +
     standaloneProducts.filter((s) => s.quantity <= s.minThreshold).length;
 
+  const kitchenRawBulkValueXof = useMemo(
+    () =>
+      valuation?.kitchenRawBulk?.totalValueXof ??
+      Math.round(
+        kitchenRawBulkStocks.reduce(
+          (sum, s) => sum + Math.max(0, s.quantity) * Math.max(0, s.unitCostXof),
+          0,
+        ),
+      ),
+    [valuation, kitchenRawBulkStocks],
+  );
   const controlledValueXof = useMemo(
     () =>
       valuation?.rawMaterials.controlledValueXof ??
@@ -822,7 +978,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
       ),
     [valuation, prepStocks],
   );
-  const rawTotalValueXof = controlledValueXof + prepValueXof;
+  const rawTotalValueXof = kitchenRawBulkValueXof + controlledValueXof + prepValueXof;
   const rawAlertsCount = rawMaterials.filter(
     (s) => s.quantity <= s.minThreshold,
   ).length;
@@ -871,6 +1027,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
       setReportForm({ quantity: 1, reason: '' });
     },
     onManualAlert: handleManualAlert,
+    onOpenTransfer: openTransferModal,
   };
 
   const inlineAddForm = showAdd && canWriteStocks && (
@@ -904,9 +1061,12 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
               stockCategoryMode: mode,
               manualTracking: mode === 'PREP_INGREDIENT',
               stockSection:
-                mode === 'SELLABLE_PRODUCT' && prev.stockSection === 'KITCHEN'
-                  ? 'BEVERAGE'
-                  : prev.stockSection,
+                mode === 'RAW_BULK_KITCHEN'
+                  ? 'KITCHEN'
+                  : mode === 'SELLABLE_PRODUCT' && prev.stockSection === 'KITCHEN'
+                    ? 'BEVERAGE'
+                    : prev.stockSection,
+              sourceStockId: mode === 'CONTROLLED_COMPONENT' ? prev.sourceStockId : '',
               unit:
                 mode === 'SELLABLE_PRODUCT' && prev.unit === 'kg'
                   ? 'bouteille'
@@ -915,14 +1075,17 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
           }}
           className="w-full px-3 py-2 rounded-lg border border-[var(--rm-border-input)] bg-[var(--rm-surface)] text-[var(--rm-ink)] text-sm font-medium"
         >
+          <option value="RAW_BULK_KITCHEN">
+            Stock brut cuisine · Réserve globale (non liée aux fiches plats, transférable vers stock contrôlé)
+          </option>
           <option value="CONTROLLED_COMPONENT">
-            Catégorie 1 · Stock contrôlé : produit quantifiable (poulets, poissons, viandes, déduction auto par vente)
+            Stock contrôlé (Cuisine du jour / Boissons) · Confection repas du jour & déduction auto
           </option>
           <option value="PREP_INGREDIENT">
-            Catégorie 2 · Ingrédient de préparation : non suivi individuellement (piment, huile, oignon, tomate, sel, épices)
+            Ingrédient de préparation : suivi manuel (piment, huile, oignon, tomate, sel, épices)
           </option>
           <option value="SELLABLE_PRODUCT">
-            Type 1 · Produit commercialisable (boisson / plat fini en stock lié au menu)
+            Produit commercialisable (boisson / plat fini en stock lié au menu)
           </option>
         </select>
       </div>
@@ -934,11 +1097,13 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
           required
           type="text"
           placeholder={
-            newStock.stockCategoryMode === 'PREP_INGREDIENT'
-              ? "Ex: Piment, Huile d'arachide, Sel..."
-              : newStock.stockCategoryMode === 'SELLABLE_PRODUCT'
-                ? 'Ex: Jus de bissap 1L, Eau minérale...'
-                : 'Ex: Poulet entier, Capitaine, Filet bœuf...'
+            newStock.stockCategoryMode === 'RAW_BULK_KITCHEN'
+              ? 'Ex: Sac riz 50 kg, Caisse poulets congelés...'
+              : newStock.stockCategoryMode === 'PREP_INGREDIENT'
+                ? "Ex: Piment, Huile d'arachide, Sel..."
+                : newStock.stockCategoryMode === 'SELLABLE_PRODUCT'
+                  ? 'Ex: Jus de bissap 1L, Eau minérale...'
+                  : 'Ex: Poulets du jour, Filet bœuf contrôlé...'
           }
           value={newStock.name}
           onChange={(e) => setNewStock({ ...newStock, name: e.target.value })}
@@ -952,18 +1117,44 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
         <select
           data-testid="new-stock-section"
           value={newStock.stockSection}
-          onChange={(e) =>
+          disabled={newStock.stockCategoryMode === 'RAW_BULK_KITCHEN'}
+          onChange={(e) => {
+            const nextSec = e.target.value as StockSection;
             setNewStock({
               ...newStock,
-              stockSection: e.target.value as StockSection,
-            })
-          }
-          className="w-full px-3 py-2 rounded-lg border border-[var(--rm-border-input)] bg-[var(--rm-surface)] text-[var(--rm-ink)] text-sm"
+              stockSection: nextSec,
+              sourceStockId: nextSec === 'BEVERAGE' ? '' : newStock.sourceStockId,
+            });
+          }}
+          className="w-full px-3 py-2 rounded-lg border border-[var(--rm-border-input)] bg-[var(--rm-surface)] text-[var(--rm-ink)] text-sm disabled:opacity-70"
         >
           <option value="KITCHEN">{t('stocks.sectionKitchen')}</option>
           <option value="BEVERAGE">{t('stocks.sectionBeverage')}</option>
         </select>
       </div>
+      {newStock.stockCategoryMode === 'CONTROLLED_COMPONENT' &&
+        newStock.stockSection === 'KITCHEN' &&
+        kitchenRawBulkStocks.length > 0 && (
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-semibold text-[var(--rm-ink)] mb-1">
+              Rattacher à un stock brut d’origine (optionnel)
+            </label>
+            <select
+              value={newStock.sourceStockId}
+              onChange={(e) =>
+                setNewStock({ ...newStock, sourceStockId: e.target.value })
+              }
+              className="w-full px-3 py-2 rounded-lg border border-[var(--rm-border-input)] bg-[var(--rm-surface)] text-[var(--rm-ink)] text-sm"
+            >
+              <option value="">Aucun stock brut rattaché pour l’instant</option>
+              {kitchenRawBulkStocks.map((rb) => (
+                <option key={rb.id} value={rb.id}>
+                  {rb.name} ({rb.quantity} {rb.unit})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       <div>
         <label className="block text-xs font-semibold text-[var(--rm-ink)] mb-1">
           {t('stocks.unitLabel')}
@@ -1003,14 +1194,13 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
           required
           type="number"
           min={0}
-          step={1}
-          inputMode="numeric"
-          onKeyDown={(e) => preventDecimalKeyDown(e)}
+          step="any"
+          inputMode="decimal"
           value={newStock.quantity}
           onChange={(e) =>
             setNewStock({
               ...newStock,
-              quantity: parseIntInput(e.target.value, 0, 0),
+              quantity: parseDecimalInput(e.target.value, 0, 0),
             })
           }
           className="w-full px-3 py-2 rounded-lg border border-[var(--rm-border-input)] bg-[var(--rm-surface)] text-[var(--rm-ink)] text-sm tabular-nums"
@@ -1024,14 +1214,13 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
           required
           type="number"
           min={0}
-          step={1}
-          inputMode="numeric"
-          onKeyDown={(e) => preventDecimalKeyDown(e)}
+          step="any"
+          inputMode="decimal"
           value={newStock.minThreshold}
           onChange={(e) =>
             setNewStock({
               ...newStock,
-              minThreshold: parseIntInput(e.target.value, 0, 0),
+              minThreshold: parseDecimalInput(e.target.value, 0, 0),
             })
           }
           className="w-full px-3 py-2 rounded-lg border border-[var(--rm-border-input)] bg-[var(--rm-surface)] text-[var(--rm-ink)] text-sm tabular-nums"
@@ -1142,41 +1331,39 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
 
             <div className="rounded-xl border border-[var(--rm-border)] bg-[var(--rm-surface)] p-4">
               <p className="text-xs text-[var(--rm-ink-muted)]">
-                Matières premières · Global
+                Stock brut cuisine · Global
               </p>
               <p className="mt-1 text-2xl font-bold text-[var(--rm-ink)] tabular-nums">
-                {canWriteStocks
-                  ? formatFcfa(rawTotalValueXof)
-                  : `${rawMaterials.length} réf.`}
+                {kitchenRawBulkStocks.length}
               </p>
               <p className="text-xs text-[var(--rm-ink-muted)] tabular-nums">
-                {rawMaterials.length} article(s) · {rawAlertsCount} alerte(s)
+                {canWriteStocks ? `${formatFcfa(kitchenRawBulkValueXof)} · ` : ''}
+                Réserve non liée aux plats
               </p>
             </div>
 
             <div className="rounded-xl border border-[var(--rm-border)] bg-[var(--rm-surface)] p-4">
               <p className="text-xs text-[var(--rm-ink-muted)]">
-                Catégorie 1 · Stock contrôlé
+                Stock contrôlé · Repas du jour
               </p>
               <p className="mt-1 text-2xl font-bold text-[var(--rm-ink)] tabular-nums">
                 {controlledStocks.length}
               </p>
               <p className="text-xs text-[var(--rm-ink-muted)] tabular-nums">
                 {canWriteStocks ? `${formatFcfa(controlledValueXof)} · ` : ''}
-                Déduit auto à la vente
+                {rawAlertsCount} alerte(s) · déduit auto
               </p>
             </div>
 
             <div className="rounded-xl border border-[var(--rm-border)] bg-[var(--rm-surface)] p-4">
               <p className="text-xs text-[var(--rm-ink-muted)]">
-                Catégorie 2 · Ingrédients prép.
+                Ingrédients prép. ({prepStocks.length})
               </p>
               <p className="mt-1 text-2xl font-bold text-[var(--rm-ink)] tabular-nums">
-                {prepStocks.length}
+                {canWriteStocks ? formatFcfa(rawTotalValueXof) : `${prepStocks.length} réf.`}
               </p>
               <p className="text-xs text-[var(--rm-ink-muted)] tabular-nums">
-                {canWriteStocks ? `${formatFcfa(prepValueXof)} · ` : ''}
-                Ajustement manuel
+                Total matières · {canWriteStocks ? formatFcfa(prepValueXof) : 'Ajustement manuel'}
               </p>
             </div>
           </div>
@@ -1267,6 +1454,25 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
                 <span>{t('uiMenus.stocksTabs.rawMaterials', { count: rawMaterials.length })}</span>
               </button>
 
+              <button
+                type="button"
+                data-testid="stocks-tab-control-sessions"
+                onClick={() => {
+                  setActiveTab('control-sessions');
+                  setShowAdd(false);
+                }}
+                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  activeTab === 'control-sessions'
+                    ? 'bg-[#182333] dark:bg-[#FF8738] text-white'
+                    : 'text-[var(--rm-ink-muted)] hover:text-[var(--rm-ink)]'
+                }`}
+              >
+                <ClipboardList className="w-3.5 h-3.5" />
+                <span>
+                  Sessions contrôle{controlOverview?.activeSession ? ' · En cours' : ''}
+                </span>
+              </button>
+
               {canWriteStocks && (
                 <button
                   type="button"
@@ -1338,6 +1544,18 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
               actions={rowActions}
               onOpenAddRaw={(defaultMode) => openAddFormWithMode(defaultMode)}
               addFormSlot={inlineAddForm}
+            />
+          )}
+
+          {activeTab === 'control-sessions' && (
+            <StockControlSessionsSection
+              overview={controlOverview}
+              rawBulkStocks={kitchenRawBulkStocks}
+              controlledKitchenStocks={controlledStocks.filter(
+                (s) => (s.stockSection || 'KITCHEN') === 'KITCHEN',
+              )}
+              canWriteStocks={canWriteStocks}
+              onReload={load}
             />
           )}
 
@@ -1419,6 +1637,8 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
                     setCountDraftQty={setCountDraftQty}
                     savingCount={savingCount}
                     onSubmitCount={handleSubmitInventoryCount}
+                    validatingCountId={validatingCountId}
+                    onValidateCount={handleValidateInventoryCount}
                   />
                 </div>
               )}
@@ -1593,15 +1813,14 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
               <input
                 required
                 type="number"
-                min={1}
-                step={1}
-                inputMode="numeric"
-                onKeyDown={(e) => preventDecimalKeyDown(e)}
+                min={0.001}
+                step="any"
+                inputMode="decimal"
                 value={reportForm.quantity}
                 onChange={(e) =>
                   setReportForm({
                     ...reportForm,
-                    quantity: parseIntInput(e.target.value, 1, 1),
+                    quantity: parseDecimalInput(e.target.value, 0, 0),
                   })
                 }
                 className="mt-1 w-full px-3 py-2 rounded-lg border border-[var(--rm-border-input)] bg-[var(--rm-surface)] text-sm tabular-nums"
@@ -1656,6 +1875,15 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
         savingWaste={savingWaste}
         onCloseWasteTarget={() => setWasteTarget(null)}
         onRecordWaste={handleRecordWaste}
+        transferTarget={transferTarget}
+        transferForm={transferForm}
+        setTransferForm={setTransferForm}
+        kitchenComponentStocks={rawMaterials.filter(
+          (s) => (s.stockSection || 'KITCHEN') === 'KITCHEN',
+        )}
+        savingTransfer={savingTransfer}
+        onCloseTransfer={() => setTransferTarget(null)}
+        onTransfer={handleKitchenTransfer}
       />
     </>
   );

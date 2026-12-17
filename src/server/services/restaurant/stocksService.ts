@@ -10,7 +10,7 @@ import {
   sendSmtpTestEmail,
 } from '../mailer.ts';
 import { isDisallowedInternalHost } from '../printerRelay.ts';
-import { roundStockQty } from '../../../shared/stockUnits.ts';
+import { convertStockUnit, roundStockQty } from '../../../shared/stockUnits.ts';
 import { assertTenantId } from './shared.ts';
 import { enqueueFailedEmail } from '../emailQueueService.ts';
 import { autoPostOperationalSourceInTx } from './accountingService.ts';
@@ -170,6 +170,8 @@ export async function createStockItem(auth: AuthContext, body: Record<string, un
     unit,
     stockSection,
     stockKind,
+    kitchenStockType,
+    sourceStockId,
     manualTracking,
     initialPurchase,
     priceXof,
@@ -193,23 +195,44 @@ export async function createStockItem(auth: AuthContext, body: Record<string, un
   }
   const cleanSection: 'KITCHEN' | 'BEVERAGE' =
     rawSection === 'BEVERAGE' ? 'BEVERAGE' : 'KITCHEN';
+  if (cleanSection === 'BEVERAGE' && (kitchenStockType === 'RAW_BULK' || kitchenStockType === 'CONTROLLED')) {
+    throw new AppError(
+      400,
+      'Le stock boissons est distinct des stocks cuisine (brut / contrôlé).',
+    );
+  }
+  const resolvedKitchenType: 'RAW_BULK' | 'CONTROLLED' | null =
+    cleanSection === 'BEVERAGE'
+      ? null
+      : kitchenStockType === 'RAW_BULK'
+        ? 'RAW_BULK'
+        : 'CONTROLLED';
   const resolvedKind: 'COMPONENT' | 'PRODUCT' =
-    stockKind === 'COMPONENT'
+    resolvedKitchenType === 'RAW_BULK'
       ? 'COMPONENT'
-      : cleanSection === 'BEVERAGE' || stockKind === 'PRODUCT'
-        ? 'PRODUCT'
-        : 'COMPONENT';
+      : stockKind === 'COMPONENT'
+        ? 'COMPONENT'
+        : cleanSection === 'BEVERAGE' || stockKind === 'PRODUCT'
+          ? 'PRODUCT'
+          : 'COMPONENT';
+  const cleanSourceStockId =
+    cleanSection === 'KITCHEN' &&
+    resolvedKitchenType === 'CONTROLLED' &&
+    typeof sourceStockId === 'string' &&
+    sourceStockId.trim()
+      ? sourceStockId.trim()
+      : null;
   const rawQty = quantity === undefined || quantity === null || quantity === '' ? 0 : Number(quantity);
-  if (!Number.isFinite(rawQty) || !Number.isInteger(rawQty) || rawQty < 0) {
-    throw new AppError(400, 'La quantité initiale doit être un nombre entier positif ou nul.');
+  if (!Number.isFinite(rawQty) || rawQty < 0) {
+    throw new AppError(400, 'La quantité initiale doit être positive ou nulle.');
   }
   const rawThreshold =
     minThreshold === undefined || minThreshold === null || minThreshold === '' ? 5 : Number(minThreshold);
-  if (!Number.isFinite(rawThreshold) || !Number.isInteger(rawThreshold) || rawThreshold < 0) {
-    throw new AppError(400, 'Le seuil d’alerte doit être un nombre entier positif ou nul.');
+  if (!Number.isFinite(rawThreshold) || rawThreshold < 0) {
+    throw new AppError(400, 'Le seuil d’alerte doit être positif ou nul.');
   }
-  const cleanQty = rawQty;
-  const cleanThreshold = rawThreshold;
+  const cleanQty = roundStockQty(rawQty);
+  const cleanThreshold = roundStockQty(rawThreshold);
   const cleanUnitCost = Math.max(0, Math.round(Number(unitCostXof || 0)));
   const cleanSupplier = String(supplierName || '').trim().slice(0, 120);
   const cleanPriceXof =
@@ -217,15 +240,30 @@ export async function createStockItem(auth: AuthContext, body: Record<string, un
       ? Math.round(Number(priceXof))
       : undefined;
 
-  const id = await withTransaction((trx) =>
-    restaurantRepository.createStockItem(
+  const id = await withTransaction(async (trx) => {
+    if (cleanSourceStockId) {
+      const parentStock = await restaurantRepository.findStockById(cleanSourceStockId, rid, trx);
+      if (
+        !parentStock ||
+        parentStock.stock_section !== 'KITCHEN' ||
+        parentStock.kitchen_stock_type !== 'RAW_BULK'
+      ) {
+        throw new AppError(
+          400,
+          'Le stock source doit être un stock brut cuisine valide.',
+        );
+      }
+    }
+    return restaurantRepository.createStockItem(
       {
         rid,
         name: cleanName,
         unit: cleanUnit,
         stockSection: cleanSection,
         stockKind: resolvedKind,
-        manualTracking: Boolean(manualTracking),
+        kitchenStockType: resolvedKitchenType,
+        sourceStockId: cleanSourceStockId,
+        manualTracking: resolvedKitchenType === 'RAW_BULK' ? false : Boolean(manualTracking),
         initialPurchase: Boolean(initialPurchase),
         priceXof: cleanPriceXof,
         categoryId: typeof categoryId === 'string' && categoryId.trim() ? categoryId.trim() : undefined,
@@ -236,8 +274,8 @@ export async function createStockItem(auth: AuthContext, body: Record<string, un
         userId: auth.userId,
       },
       trx,
-    ),
-  );
+    );
+  });
 
   if (cleanQty <= cleanThreshold) {
     await dispatchCriticalStockAlert({
@@ -265,10 +303,11 @@ export async function reportManualStockDecrease(
   body: Record<string, unknown>,
 ) {
   const rid = auth.restaurantId!;
-  const qty = Number(body?.quantity);
-  if (!Number.isFinite(qty) || !Number.isInteger(qty) || qty <= 0) {
-    throw new AppError(400, 'La quantité de sortie doit être un nombre entier positif.');
+  const rawQty = Number(body?.quantity);
+  if (!Number.isFinite(rawQty) || rawQty <= 0) {
+    throw new AppError(400, 'La quantité de sortie doit être strictement positive.');
   }
+  const qty = roundStockQty(rawQty);
   const reason =
     typeof body?.reason === 'string' && body.reason.trim()
       ? body.reason.trim().slice(0, 240)
@@ -353,10 +392,11 @@ export async function moveStock(
   if (!validTypes.includes(String(movementType))) {
     throw new AppError(400, 'Type de mouvement invalide.');
   }
-  const qty = Number(quantity);
-  if (!Number.isFinite(qty) || !Number.isInteger(qty) || qty < 0) {
-    throw new AppError(400, 'La quantité doit être un nombre entier positif ou nul.');
+  const rawQty = Number(quantity);
+  if (!Number.isFinite(rawQty) || rawQty < 0) {
+    throw new AppError(400, 'La quantité doit être positive ou nulle.');
   }
+  const qty = roundStockQty(rawQty);
 
   const { stock, nextQty } = await withTransaction(async (trx) => {
     const existing = await restaurantRepository.findStockById(stockId, rid, trx);
@@ -437,8 +477,17 @@ export async function updateStockItem(
   if (!existing) {
     throw new AppError(404, 'Ingrédient introuvable.');
   }
-  const { name, unit, stockSection, manualTracking, minThreshold, unitCostXof, supplierName } =
-    body || {};
+  const {
+    name,
+    unit,
+    stockSection,
+    kitchenStockType,
+    sourceStockId,
+    manualTracking,
+    minThreshold,
+    unitCostXof,
+    supplierName,
+  } = body || {};
   if (name !== undefined && (typeof name !== 'string' || name.trim().length < 2)) {
     throw new AppError(400, 'Nom d’ingrédient invalide.');
   }
@@ -450,13 +499,31 @@ export async function updateStockItem(
     }
     nextSection = upper === 'BEVERAGE' ? 'BEVERAGE' : 'KITCHEN';
   }
+  const effectiveSection: 'KITCHEN' | 'BEVERAGE' =
+    nextSection ?? (existing.stock_section === 'BEVERAGE' ? 'BEVERAGE' : 'KITCHEN');
+  if (
+    effectiveSection === 'BEVERAGE' &&
+    (kitchenStockType === 'RAW_BULK' || kitchenStockType === 'CONTROLLED')
+  ) {
+    throw new AppError(
+      400,
+      'Le stock boissons est distinct des stocks cuisine (brut / contrôlé).',
+    );
+  }
+  let nextKitchenType: 'RAW_BULK' | 'CONTROLLED' | null | undefined;
+  if (effectiveSection === 'BEVERAGE') {
+    nextKitchenType = null;
+  } else if (kitchenStockType === 'RAW_BULK' || kitchenStockType === 'CONTROLLED') {
+    nextKitchenType = kitchenStockType;
+  }
+
   let parsedThreshold: number | undefined;
   if (minThreshold !== undefined) {
     const rawMin = Number(minThreshold);
-    if (!Number.isFinite(rawMin) || !Number.isInteger(rawMin) || rawMin < 0) {
-      throw new AppError(400, 'Le seuil d’alerte doit être un nombre entier positif ou nul.');
+    if (!Number.isFinite(rawMin) || rawMin < 0) {
+      throw new AppError(400, 'Le seuil d’alerte doit être positif ou nul.');
     }
-    parsedThreshold = rawMin;
+    parsedThreshold = roundStockQty(rawMin);
   }
   const cleanName = typeof name === 'string' ? name.trim().slice(0, 120) : undefined;
   const cleanUnit =
@@ -477,10 +544,42 @@ export async function updateStockItem(
     }
   }
 
+  if (nextKitchenType === 'RAW_BULK') {
+    const recipeRefCount = await restaurantRepository.countRecipeReferencesForStock(stockId, rid);
+    if (recipeRefCount > 0) {
+      throw new AppError(
+        409,
+        'Impossible de passer cet ingrédient en stock brut tant qu’il est lié à des fiches techniques.',
+      );
+    }
+  }
+
+  const cleanSourceStockId =
+    sourceStockId === null
+      ? null
+      : typeof sourceStockId === 'string' && sourceStockId.trim()
+        ? sourceStockId.trim()
+        : undefined;
+  if (cleanSourceStockId) {
+    if (cleanSourceStockId === stockId) {
+      throw new AppError(400, 'Un stock ne peut pas être son propre stock brut source.');
+    }
+    const parentStock = await restaurantRepository.findStockById(cleanSourceStockId, rid);
+    if (
+      !parentStock ||
+      parentStock.stock_section !== 'KITCHEN' ||
+      parentStock.kitchen_stock_type !== 'RAW_BULK'
+    ) {
+      throw new AppError(400, 'Le stock source doit être un stock brut cuisine valide.');
+    }
+  }
+
   await restaurantRepository.updateStockItem(stockId, rid, {
     name: cleanName,
     unit: cleanUnit,
     stockSection: nextSection,
+    kitchenStockType: nextKitchenType,
+    sourceStockId: cleanSourceStockId,
     manualTracking: typeof manualTracking === 'boolean' ? manualTracking : undefined,
     minThreshold: parsedThreshold,
     unitCostXof:
@@ -521,19 +620,13 @@ export async function updateStockItem(
 
 export async function deleteStockItem(auth: AuthContext, stockId: string) {
   const rid = auth.restaurantId!;
+  let affectedMenuItemIds: string[] = [];
   await withTransaction(async (trx) => {
     const existing = await restaurantRepository.findStockById(stockId, rid, trx);
     if (!existing) {
       throw new AppError(404, 'Ingrédient introuvable.');
     }
-    const refs = await restaurantRepository.countStockDependencies(stockId, rid, trx);
-    if (refs.recipes > 0 || refs.menuItems > 0 || refs.purchaseOrders > 0) {
-      throw new AppError(
-        409,
-        'Impossible de supprimer ce stock : il est lié à une fiche technique, un article catalogue ou un bon de commande.',
-      );
-    }
-    await restaurantRepository.deleteStockItem(stockId, rid, trx);
+    affectedMenuItemIds = await restaurantRepository.deleteStockItem(stockId, rid, trx);
     await recordAudit(trx, {
       actorUserId: auth.userId,
       actorEmail: auth.email,
@@ -542,10 +635,316 @@ export async function deleteStockItem(auth: AuthContext, stockId: string) {
       action: 'STOCK_DELETED',
       targetType: 'STOCK',
       targetId: stockId,
-      details: existing.name,
+      details: `${existing.name}${affectedMenuItemIds.length > 0 ? ` (${affectedMenuItemIds.length} fiche(s) détachée(s))` : ''}`,
     });
   });
   broadcastRestaurantEvent(rid, 'stock:updated', { stockId });
+  broadcastRestaurantEvent(rid, 'menu:updated', { unlinkedStockId: stockId, affectedMenuItemIds });
+}
+
+export async function transferKitchenStock(
+  auth: AuthContext,
+  body: Record<string, unknown>,
+) {
+  const rid = auth.restaurantId!;
+  const direction = String(body?.direction || '').toUpperCase();
+  if (direction !== 'RAW_TO_CONTROLLED' && direction !== 'CONTROLLED_TO_RAW') {
+    throw new AppError(400, 'Direction de transfert cuisine invalide.');
+  }
+  const sourceStockId = typeof body?.sourceStockId === 'string' ? body.sourceStockId.trim() : '';
+  const requestedTargetId =
+    typeof body?.targetStockId === 'string' && body.targetStockId.trim()
+      ? body.targetStockId.trim()
+      : null;
+  const qty = Number(body?.quantity);
+  if (!sourceStockId) {
+    throw new AppError(400, 'Stock source requis.');
+  }
+  if (!Number.isFinite(qty) || qty <= 0) {
+    throw new AppError(400, 'La quantité transférée doit être strictement positive.');
+  }
+  const cleanQty = roundStockQty(qty);
+  const requestedTransferUnit =
+    typeof body?.unit === 'string' && body.unit.trim()
+      ? body.unit.trim().slice(0, 24)
+      : '';
+  const customReason =
+    typeof body?.reason === 'string' && body.reason.trim()
+      ? body.reason.trim().slice(0, 240)
+      : '';
+  const requestedTargetName =
+    typeof body?.targetName === 'string' && body.targetName.trim().length >= 2
+      ? body.targetName.trim().slice(0, 120)
+      : '';
+  const requestedTargetUnit =
+    typeof body?.targetUnit === 'string' && body.targetUnit.trim()
+      ? body.targetUnit.trim().slice(0, 24)
+      : '';
+
+  const lowAlertsToSend: Array<{
+    stockId: string;
+    stockName: string;
+    quantity: number;
+    minThreshold: number;
+    unit: string;
+    supplierName: string;
+  }> = [];
+
+  const result = await withTransaction(async (trx) => {
+    const sourcePeek = await restaurantRepository.findStockById(sourceStockId, rid, trx);
+    if (!sourcePeek) {
+      throw new AppError(404, 'Stock source introuvable.');
+    }
+    if (sourcePeek.stock_section === 'BEVERAGE') {
+      throw new AppError(
+        400,
+        'Le stock boissons est distinct du stock cuisine : transfert brut/contrôlé impossible sur une boisson.',
+      );
+    }
+    if (direction === 'RAW_TO_CONTROLLED' && sourcePeek.kitchen_stock_type !== 'RAW_BULK') {
+      throw new AppError(
+        400,
+        `« ${sourcePeek.name} » doit être classé en stock brut cuisine pour alimenter le stock contrôlé.`,
+      );
+    }
+    if (direction === 'CONTROLLED_TO_RAW' && sourcePeek.kitchen_stock_type !== 'CONTROLLED') {
+      throw new AppError(
+        400,
+        `« ${sourcePeek.name} » doit être classé en stock contrôlé cuisine pour être remis en stock brut.`,
+      );
+    }
+
+    let resolvedTargetId = requestedTargetId;
+    let createdControlledStock = false;
+
+    if (!resolvedTargetId && direction === 'CONTROLLED_TO_RAW') {
+      resolvedTargetId = sourcePeek.source_stock_id || null;
+      if (!resolvedTargetId) {
+        throw new AppError(400, 'Sélectionnez le stock brut cuisine de destination.');
+      }
+    }
+
+    if (!resolvedTargetId && direction === 'RAW_TO_CONTROLLED') {
+      const existingLinked = await restaurantRepository.findLinkedControlledStockForBulk(
+        sourceStockId,
+        rid,
+        trx,
+      );
+      if (existingLinked) {
+        resolvedTargetId = existingLinked.id;
+      } else {
+        const effectiveUnit = requestedTransferUnit || sourcePeek.unit;
+        const srcConvCheck = convertStockUnit(cleanQty, effectiveUnit, sourcePeek.unit);
+        if ('error' in srcConvCheck) {
+          throw new AppError(400, srcConvCheck.error);
+        }
+        const targetUnit = requestedTargetUnit || sourcePeek.unit;
+        const unitCheck = convertStockUnit(cleanQty, effectiveUnit, targetUnit);
+        if ('error' in unitCheck) {
+          throw new AppError(400, unitCheck.error);
+        }
+        const computedUnitCost =
+          unitCheck.quantity > 0
+            ? Math.max(
+                0,
+                Math.round(
+                  (srcConvCheck.quantity * Number(sourcePeek.unit_cost_xof || 0)) /
+                    unitCheck.quantity,
+                ),
+              )
+            : Number(sourcePeek.unit_cost_xof || 0);
+        resolvedTargetId = await restaurantRepository.createStockItem(
+          {
+            rid,
+            name: requestedTargetName || `${sourcePeek.name} (Cuisine du jour)`,
+            unit: targetUnit,
+            stockSection: 'KITCHEN',
+            stockKind: 'COMPONENT',
+            kitchenStockType: 'CONTROLLED',
+            sourceStockId: sourcePeek.id,
+            manualTracking: false,
+            quantity: 0,
+            minThreshold: 0,
+            unitCostXof: computedUnitCost,
+            supplierName: sourcePeek.supplier_name || '',
+            userId: auth.userId,
+          },
+          trx,
+        );
+        createdControlledStock = true;
+      }
+    }
+
+    if (!resolvedTargetId || resolvedTargetId === sourceStockId) {
+      throw new AppError(400, 'Les stocks source et destination doivent être différents.');
+    }
+
+    const lockMap = await restaurantRepository.findStocksForUpdate(
+      [sourceStockId, resolvedTargetId],
+      rid,
+      trx,
+    );
+    const source = lockMap.get(sourceStockId);
+    const target = lockMap.get(resolvedTargetId);
+    if (!source || !target) {
+      throw new AppError(404, 'Stock source ou destination introuvable.');
+    }
+    if (source.stock_section === 'BEVERAGE' || target.stock_section === 'BEVERAGE') {
+      throw new AppError(
+        400,
+        'Le stock boissons est distinct des stocks cuisine : impossible de mélanger boissons et stocks cuisine.',
+      );
+    }
+    if (direction === 'RAW_TO_CONTROLLED' && target.kitchen_stock_type !== 'CONTROLLED') {
+      throw new AppError(
+        400,
+        `« ${target.name} » doit être un stock contrôlé cuisine pour recevoir du stock brut.`,
+      );
+    }
+    if (direction === 'CONTROLLED_TO_RAW' && target.kitchen_stock_type !== 'RAW_BULK') {
+      throw new AppError(
+        400,
+        `« ${target.name} » doit être un stock brut cuisine pour recevoir un retour.`,
+      );
+    }
+
+    const effectiveTransferUnit = requestedTransferUnit || source.unit;
+    const srcConverted = convertStockUnit(cleanQty, effectiveTransferUnit, source.unit);
+    if ('error' in srcConverted) {
+      throw new AppError(
+        400,
+        `Unité de transfert (${effectiveTransferUnit}) incompatible avec « ${source.name} » (${source.unit}).`,
+      );
+    }
+    const tgtConverted = convertStockUnit(cleanQty, effectiveTransferUnit, target.unit);
+    if ('error' in tgtConverted) {
+      throw new AppError(
+        400,
+        `Unités incompatibles entre « ${source.name} » (${effectiveTransferUnit}) et « ${target.name} » (${target.unit}).`,
+      );
+    }
+
+    const sourceDeduction = roundStockQty(srcConverted.quantity);
+    const sourceQty = Number(source.quantity || 0);
+    if (sourceQty < sourceDeduction) {
+      throw new AppError(
+        409,
+        `Quantité insuffisante dans « ${source.name} » (disponible : ${sourceQty} ${source.unit}, demandé : ${sourceDeduction} ${source.unit}).`,
+      );
+    }
+
+    const nextSourceQty = roundStockQty(sourceQty - sourceDeduction);
+    const targetDelta = roundStockQty(tgtConverted.quantity);
+    const nextTargetQty = roundStockQty(Number(target.quantity || 0) + targetDelta);
+
+    const outReason =
+      customReason ||
+      (direction === 'RAW_TO_CONTROLLED'
+        ? `Allocation préparation du jour → ${target.name}`
+        : `Remise en réserve globale → ${target.name}`);
+    const inReason =
+      customReason ||
+      (direction === 'RAW_TO_CONTROLLED'
+        ? `Reçu du stock brut ← ${source.name}`
+        : `Retour excédent stock contrôlé ← ${source.name}`);
+
+    await restaurantRepository.applyStockMovement(
+      {
+        rid,
+        stockId: source.id,
+        nextQty: nextSourceQty,
+        movementType: 'TRANSFER_OUT',
+        delta: -sourceDeduction,
+        reason: outReason,
+        userId: auth.userId,
+      },
+      trx,
+    );
+
+    await restaurantRepository.applyStockMovement(
+      {
+        rid,
+        stockId: target.id,
+        nextQty: nextTargetQty,
+        movementType: 'TRANSFER_IN',
+        delta: targetDelta,
+        reason: inReason,
+        userId: auth.userId,
+      },
+      trx,
+    );
+
+    if (direction === 'RAW_TO_CONTROLLED' && !target.source_stock_id) {
+      await restaurantRepository.updateStockItem(
+        target.id,
+        rid,
+        { sourceStockId: source.id },
+        trx,
+      );
+    }
+
+    if (nextSourceQty <= Number(source.min_threshold) && nextSourceQty !== sourceQty) {
+      lowAlertsToSend.push({
+        stockId: source.id,
+        stockName: source.name,
+        quantity: nextSourceQty,
+        minThreshold: Number(source.min_threshold),
+        unit: source.unit,
+        supplierName: source.supplier_name || '',
+      });
+    }
+
+    await recordAudit(trx, {
+      actorUserId: auth.userId,
+      actorEmail: auth.email,
+      actorRole: auth.role,
+      restaurantId: rid,
+      action:
+        direction === 'RAW_TO_CONTROLLED'
+          ? 'KITCHEN_STOCK_ALLOCATED_TO_CONTROLLED'
+          : 'KITCHEN_STOCK_RETURNED_TO_RAW',
+      targetType: 'STOCK',
+      targetId: target.id,
+      details: `${source.name} (-${sourceDeduction} ${source.unit}) -> ${target.name} (+${targetDelta} ${target.unit})`,
+    });
+
+    return {
+      direction,
+      sourceStockId: source.id,
+      sourceStockName: source.name,
+      sourceUnit: source.unit,
+      sourceQuantity: nextSourceQty,
+      sourceNewQty: nextSourceQty,
+      targetStockId: target.id,
+      targetStockName: target.name,
+      targetUnit: target.unit,
+      targetQuantity: nextTargetQty,
+      targetNewQty: nextTargetQty,
+      transferredTargetQty: targetDelta,
+      targetAddedQty: targetDelta,
+      createdControlledStock,
+    };
+  });
+
+  broadcastRestaurantEvent(rid, 'stock:updated', {
+    stockId: result.sourceStockId,
+    targetStockId: result.targetStockId,
+  });
+
+  for (const low of lowAlertsToSend) {
+    await dispatchCriticalStockAlert({
+      auth,
+      stockId: low.stockId,
+      stockName: low.stockName,
+      stockSection: 'KITCHEN',
+      quantity: low.quantity,
+      minThreshold: low.minThreshold,
+      unit: low.unit,
+      supplierName: low.supplierName,
+    });
+  }
+
+  return result;
 }
 
 export async function getPurchaseOrders(rid: string) {
@@ -587,10 +986,11 @@ export async function createPurchaseOrder(
         unitCostXof?: unknown;
       };
       const stockId = typeof row.stockId === 'string' ? row.stockId.trim() : '';
-      const qty = Number(row.quantity);
-      if (!stockId || !Number.isFinite(qty) || !Number.isInteger(qty) || qty <= 0) {
-        throw new AppError(400, 'La quantité de réapprovisionnement doit être un nombre entier positif.');
+      const rawQty = Number(row.quantity);
+      if (!stockId || !Number.isFinite(rawQty) || rawQty <= 0) {
+        throw new AppError(400, 'La quantité de réapprovisionnement doit être strictement positive.');
       }
+      const qty = roundStockQty(rawQty);
       const stock = await restaurantRepository.findStockById(stockId, rid, trx);
       if (!stock) {
         throw new AppError(404, 'Ingrédient introuvable pour ce bon de commande.');

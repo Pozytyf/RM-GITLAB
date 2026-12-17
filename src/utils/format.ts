@@ -155,3 +155,24 @@ export function sanitizeDigitsOnly(raw: string): string {
   return raw.replace(/[^\d]/g, '');
 }
 
+export function parseDecimalInput(
+  raw: string,
+  fallback = 0,
+  min = 0,
+  max?: number,
+): number {
+  const normalized = raw.trim().replace(',', '.');
+  if (!normalized) return Math.max(min, fallback);
+  const parsed = Number(normalized);
+  if (!Number.isFinite(parsed)) return Math.max(min, fallback);
+  const rounded = Math.round(parsed * 1000) / 1000;
+  const floored = Math.max(min, rounded);
+  return max !== undefined ? Math.min(max, floored) : floored;
+}
+
+export function sanitizeDecimalInputText(raw: string): string {
+  const cleaned = raw.replace(',', '.').replace(/[^\d.]/g, '');
+  const parts = cleaned.split('.');
+  if (parts.length <= 1) return cleaned;
+  return `${parts[0]}.${parts.slice(1).join('').slice(0, 3)}`;
+}

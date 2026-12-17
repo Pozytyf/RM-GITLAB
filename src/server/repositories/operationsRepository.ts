@@ -925,7 +925,7 @@ export class OperationsRepository extends BaseRepository {
         h.stock_section === 'KITCHEN' || h.stock_section === 'BEVERAGE'
           ? h.stock_section
           : 'ALL',
-      status: 'VALIDATED',
+      status: h.status === 'PENDING_VALIDATION' ? 'PENDING_VALIDATION' : 'VALIDATED',
       notes: String(h.notes || ''),
       totalVarianceXof: Number(h.total_variance_xof || 0),
       createdByName: String(h.created_by_name || ''),

@@ -412,6 +412,8 @@ export interface PaymentRecord {
 
 export type StockSection = 'KITCHEN' | 'BEVERAGE';
 
+export type KitchenStockType = 'RAW_BULK' | 'CONTROLLED';
+
 export interface StockItem {
   id: string;
   restaurantId: string;
@@ -419,6 +421,9 @@ export interface StockItem {
   unit: string;
   stockSection: StockSection;
   stockKind?: 'COMPONENT' | 'PRODUCT';
+  kitchenStockType?: KitchenStockType | null;
+  sourceStockId?: string | null;
+  sourceStockName?: string | null;
   manualTracking?: boolean;
   linkedMenuItemId?: string | null;
   quantity: number;
@@ -442,7 +447,81 @@ export interface StockValuationSummary {
     totalCount: number;
     totalValueXof: number;
   };
+  kitchenRawBulk?: {
+    totalCount: number;
+    totalValueXof: number;
+  };
+  kitchenControlled?: {
+    totalCount: number;
+    totalValueXof: number;
+  };
+  beverage?: {
+    totalCount: number;
+    totalValueXof: number;
+  };
   globalTotalValueXof: number;
+}
+
+export type StockControlSessionStatus = 'OPEN' | 'CLOSED';
+
+export interface StockControlSessionLine {
+  id: string;
+  sessionId: string;
+  rawStockId: string;
+  rawStockName: string;
+  rawStockUnit: string;
+  controlledStockId: string;
+  controlledStockName: string;
+  controlledStockUnit: string;
+  openingControlledQty: number;
+  importedQty: number;
+  consumedQty: number;
+  soldConsumedQty: number;
+  manualOrLossQty: number;
+  currentRemainingQty: number;
+  remainingAtCloseQty: number | null;
+  returnedQty: number;
+  unitCostXof: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StockControlSession {
+  id: string;
+  restaurantId: string;
+  sessionNumber: string;
+  status: StockControlSessionStatus;
+  openedByUserId: string | null;
+  openedByName: string;
+  closedByUserId: string | null;
+  closedByName: string;
+  openedAt: string;
+  closedAt: string | null;
+  notes: string;
+  prepEstimateXof: number;
+  lines: StockControlSessionLine[];
+}
+
+export interface StockControlPrepSummaryItem {
+  id: string;
+  name: string;
+  unit: string;
+  quantity: number;
+  unitCostXof: number;
+  estimatedValueXof: number;
+  supplierName: string;
+}
+
+export interface StockControlPrepSummary {
+  totalCount: number;
+  totalEstimateXof: number;
+  items: StockControlPrepSummaryItem[];
+}
+
+export interface StockControlOverview {
+  activeSession: StockControlSession | null;
+  sessions: StockControlSession[];
+  prepSummary: StockControlPrepSummary;
 }
 
 export interface PurchaseOrderItem {
@@ -880,7 +959,7 @@ export interface InventoryCount {
   restaurantId: string;
   title: string;
   stockSection: 'ALL' | StockSection;
-  status: 'VALIDATED';
+  status: 'PENDING_VALIDATION' | 'VALIDATED';
   notes: string;
   totalVarianceXof: number;
   createdByName: string;

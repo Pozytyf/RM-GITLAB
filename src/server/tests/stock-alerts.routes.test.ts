@@ -385,53 +385,97 @@ describe('Stock critical alerts & notifications (/api/restaurant/stocks & /notif
     expect(item.stockAdjustments[0].quantityDelta).toBe(4);
   });
 
-  it('rejects decimal thresholds and quantities on stock and menu endpoints', async () => {
-    const badStock = await request(app)
+  it('accepts fractional decimal stock quantities and rejects negative quantities or decimal FCFA amounts', async () => {
+    const decimalStock = await request(app)
       .post('/api/restaurant/stocks')
       .set('Authorization', `Bearer ${ownerToken}`)
       .send({
-        name: 'Stock décimal rejeté',
+        name: 'Stock décimal accepté',
         unit: 'kg',
         quantity: 2.5,
         minThreshold: 0.5,
         unitCostXof: 1000,
       });
-    expect(badStock.status).toBe(400);
+    expect(decimalStock.status).toBe(201);
+    const createdDecimalId = decimalStock.body.id as string;
+    expect(createdDecimalId).toBeTruthy();
 
-    const badThreshold = await request(app)
+    const stocksRes = await request(app)
+      .get('/api/restaurant/stocks')
+      .set('Authorization', `Bearer ${ownerToken}`);
+    const savedDecimalStock = stocksRes.body.stocks.find(
+      (s: { id: string }) => s.id === createdDecimalId,
+    );
+    expect(savedDecimalStock.quantity).toBe(2.5);
+    expect(savedDecimalStock.minThreshold).toBe(0.5);
+
+    const decimalDecrease = await request(app)
+      .post(`/api/restaurant/stocks/${createdDecimalId}/report-decrease`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ quantity: 0.5, reason: 'Test sortie décimale (demi-unité)' });
+    expect(decimalDecrease.status).toBe(200);
+    expect(decimalDecrease.body.quantity).toBe(2);
+
+    const negativeStock = await request(app)
       .post('/api/restaurant/stocks')
       .set('Authorization', `Bearer ${ownerToken}`)
       .send({
-        name: 'Seuil décimal rejeté',
+        name: 'Stock négatif rejeté',
         unit: 'kg',
-        quantity: 3,
-        minThreshold: 1.5,
+        quantity: -1.5,
+        minThreshold: 0.5,
         unitCostXof: 1000,
       });
-    expect(badThreshold.status).toBe(400);
+    expect(negativeStock.status).toBe(400);
 
-    const badDecrease = await request(app)
-      .post(`/api/restaurant/stocks/${createdStockId}/report-decrease`)
+    const decimalCostStock = await request(app)
+      .post('/api/restaurant/stocks')
       .set('Authorization', `Bearer ${ownerToken}`)
-      .send({ quantity: 0.5, reason: 'Test rejet décimal' });
-    expect(badDecrease.status).toBe(400);
+      .send({
+        name: 'Coût FCFA décimal rejeté',
+        unit: 'kg',
+        quantity: 3,
+        minThreshold: 1,
+        unitCostXof: 1000.5,
+      });
+    expect(decimalCostStock.status).toBe(400);
 
     const menu = await request(app)
       .get('/api/restaurant/menu')
       .set('Authorization', `Bearer ${ownerToken}`);
     const categoryId = menu.body.categories[0]?.id;
 
-    const badMenu = await request(app)
+    const decimalMenu = await request(app)
       .post('/api/restaurant/menu/items')
       .set('Authorization', `Bearer ${ownerToken}`)
       .send({
         categoryId,
-        name: 'Plat seuil décimal rejeté',
+        name: 'Plat seuil décimal accepté',
         priceXof: 2000,
         stockTrackingEnabled: true,
-        stockQuantity: 5,
+        stockQuantity: 5.5,
         stockMinQuantity: 1.2,
       });
-    expect(badMenu.status).toBe(400);
+    expect(decimalMenu.status).toBe(201);
+    const refreshedMenu = await request(app)
+      .get('/api/restaurant/menu')
+      .set('Authorization', `Bearer ${ownerToken}`);
+    const savedDecimalItem = refreshedMenu.body.items.find(
+      (i: { id: string }) => i.id === decimalMenu.body.id,
+    );
+    expect(savedDecimalItem.stockQuantity).toBe(5.5);
+
+    const decimalPriceMenu = await request(app)
+      .post('/api/restaurant/menu/items')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        categoryId,
+        name: 'Plat prix FCFA décimal rejeté',
+        priceXof: 2000.5,
+        stockTrackingEnabled: true,
+        stockQuantity: 5,
+        stockMinQuantity: 1,
+      });
+    expect(decimalPriceMenu.status).toBe(400);
   });
 });

@@ -16,6 +16,7 @@ export interface MovementRow {
 export type StocksTab =
   | 'commercial'
   | 'raw-materials'
+  | 'control-sessions'
   | 'purchases'
   | 'movements-counts';
 

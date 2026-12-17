@@ -214,7 +214,18 @@ export const operationsController = {
       );
       res.status(201).json({ count });
     } catch (err) {
-      handleControllerError(res, err, 'Erreur validation inventaire.');
+      handleControllerError(res, err, 'Erreur enregistrement inventaire.');
+    }
+  },
+  async validateInventoryCount(req: Request, res: Response) {
+    try {
+      const count = await operationsService.validateInventoryCount(
+        req.auth!,
+        String(req.params.id),
+      );
+      res.json({ count });
+    } catch (err) {
+      handleControllerError(res, err, 'Erreur validation du stock en présence.');
     }
   },
   async recordWaste(req: Request, res: Response) {

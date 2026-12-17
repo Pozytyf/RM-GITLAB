@@ -187,6 +187,7 @@ export class CatalogPublicRepository extends BaseRepository {
         'm.available': 1,
         'c.active': 1,
       })
+      .whereNull('m.deleted_at')
       .orderBy('c.sort_order', 'asc')
       .orderBy('m.sort_order', 'asc')
       .orderBy('m.name', 'asc')) as Array<Record<string, unknown>>;
@@ -258,7 +259,7 @@ export class CatalogPublicRepository extends BaseRepository {
         'r.delivery_zones_json',
         'r.pickup_slots_json',
         conn.raw(
-          '(SELECT COUNT(*) FROM menu_items mi INNER JOIN menu_categories mc ON mc.id = mi.category_id WHERE mi.restaurant_id = r.id AND mi.available = 1 AND mc.active = 1) as items_count',
+          '(SELECT COUNT(*) FROM menu_items mi INNER JOIN menu_categories mc ON mc.id = mi.category_id WHERE mi.restaurant_id = r.id AND mi.available = 1 AND mi.deleted_at IS NULL AND mc.active = 1) as items_count',
         ),
         conn.raw(
           'COALESCE((SELECT ROUND(AVG(cr.rating), 1) FROM customer_reviews cr WHERE cr.restaurant_id = r.id), 0) as avg_rating',

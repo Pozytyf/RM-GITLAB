@@ -166,8 +166,15 @@ export function RecipeEditorModal({
   const { t } = useTranslation();
   if (!recipeModalItem) return null;
 
-  const rawMaterials = stocks.filter((s) => (s.stockKind || 'COMPONENT') === 'COMPONENT');
-  const selectableStocks = rawMaterials.length > 0 ? rawMaterials : stocks;
+  const rawMaterials = stocks.filter(
+    (s) =>
+      (s.stockKind || 'COMPONENT') === 'COMPONENT' &&
+      !((s.stockSection || 'KITCHEN') === 'KITCHEN' && s.kitchenStockType === 'RAW_BULK'),
+  );
+  const hasKitchenRawBulkStocks = stocks.some(
+    (s) => (s.stockSection || 'KITCHEN') === 'KITCHEN' && s.kitchenStockType === 'RAW_BULK',
+  );
+  const selectableStocks = rawMaterials;
   const controlledStocks = selectableStocks.filter((s) => !s.manualTracking);
   const prepStocks = selectableStocks.filter((s) => Boolean(s.manualTracking));
   const selectedStock = selectableStocks.find((s) => s.id === addStockId);
@@ -187,6 +194,11 @@ export function RecipeEditorModal({
             <p className="text-xs text-[var(--rm-ink-muted)] mt-0.5">
               {t('menu.recipeModalSubtitle')}
             </p>
+            {hasKitchenRawBulkStocks && (
+              <p className="text-[11px] text-[var(--rm-ink-muted)] mt-1">
+                Le stock brut cuisine (réserve globale) n’est pas assignable directement : transférez d’abord les quantités vers le stock contrôlé du jour.
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -229,16 +241,16 @@ export function RecipeEditorModal({
                     {t('menu.selectIngredientPlaceholder')}
                   </option>
                   {controlledStocks.length > 0 && (
-                    <optgroup label="Catégorie 1 — Stock contrôlé (déduit auto)">
+                    <optgroup label="Stock contrôlé (Cuisine du jour & Boissons)">
                       {controlledStocks.map((st) => (
                         <option key={st.id} value={st.id}>
-                          {st.name} ({st.quantity} {st.unit})
+                          {st.name} · {st.stockSection === 'BEVERAGE' ? 'Boissons' : 'Cuisine contrôlée'} ({st.quantity} {st.unit})
                         </option>
                       ))}
                     </optgroup>
                   )}
                   {prepStocks.length > 0 && (
-                    <optgroup label="Catégorie 2 — Ingrédients de préparation (suivi manuel)">
+                    <optgroup label="Ingrédients de préparation (suivi manuel)">
                       {prepStocks.map((st) => (
                         <option key={st.id} value={st.id}>
                           {st.name} (préparation · {st.quantity} {st.unit})

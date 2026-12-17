@@ -2,7 +2,7 @@ import type { Knex } from 'knex';
 import { generateId } from '../../db.ts';
 import { getDbClientType } from '../../knex.ts';
 import { decryptSecret, encryptSecret } from '../../secrets.ts';
-import { roundStockQty, type StockOutPolicy } from '../../../shared/stockUnits.ts';
+import { convertStockUnit, roundStockQty, type StockOutPolicy } from '../../../shared/stockUnits.ts';
 import type {
   NotificationOrderDetails,
   NotificationOrderDetailsItem,
@@ -24,6 +24,13 @@ export class SuppliersAlertsRepository extends BaseRepository {
         's.unit',
         conn.raw("COALESCE(s.stock_section, 'KITCHEN') as \"stockSection\""),
         conn.raw("COALESCE(s.stock_kind, 'COMPONENT') as \"stockKind\""),
+        conn.raw(
+          "CASE WHEN COALESCE(s.stock_section, 'KITCHEN') = 'BEVERAGE' THEN NULL ELSE COALESCE(s.kitchen_stock_type, 'CONTROLLED') END as \"kitchenStockType\"",
+        ),
+        's.source_stock_id as sourceStockId',
+        conn.raw(
+          '(SELECT src.name FROM stocks src WHERE src.id = s.source_stock_id AND src.restaurant_id = s.restaurant_id AND src.deleted_at IS NULL LIMIT 1) as "sourceStockName"',
+        ),
         conn.raw('COALESCE(s.manual_tracking, 0) as "manualTracking"'),
         's.quantity',
         's.min_threshold as minThreshold',
@@ -31,18 +38,28 @@ export class SuppliersAlertsRepository extends BaseRepository {
         's.supplier_name as supplierName',
         's.updated_at as updatedAt',
         conn.raw(
-          '(SELECT COUNT(*) FROM menu_item_recipes r WHERE r.stock_id = s.id AND r.restaurant_id = s.restaurant_id) as "usedInRecipesCount"',
+          '(SELECT COUNT(*) FROM menu_item_recipes r JOIN menu_items mi_r ON mi_r.id = r.menu_item_id WHERE r.stock_id = s.id AND r.restaurant_id = s.restaurant_id AND mi_r.deleted_at IS NULL) as "usedInRecipesCount"',
         ),
         conn.raw(
-          '(SELECT mi.id FROM menu_items mi WHERE mi.stock_id = s.id AND mi.restaurant_id = s.restaurant_id LIMIT 1) as "linkedMenuItemId"',
+          '(SELECT mi.id FROM menu_items mi WHERE mi.stock_id = s.id AND mi.restaurant_id = s.restaurant_id AND mi.deleted_at IS NULL LIMIT 1) as "linkedMenuItemId"',
         ),
       )
       .where('s.restaurant_id', rid)
+      .whereNull('s.deleted_at')
       .orderBy('s.name', 'asc')) as Array<Record<string, unknown>>;
 
     const stocks = stocksRaw.map((s) => ({
       ...s,
-      stockKind: s.stockKind === 'PRODUCT' ? 'PRODUCT' : 'COMPONENT',
+      stockSection: s.stockSection === 'BEVERAGE' ? ('BEVERAGE' as const) : ('KITCHEN' as const),
+      stockKind: s.stockKind === 'PRODUCT' ? ('PRODUCT' as const) : ('COMPONENT' as const),
+      kitchenStockType:
+        s.stockSection === 'BEVERAGE'
+          ? null
+          : s.kitchenStockType === 'RAW_BULK'
+            ? ('RAW_BULK' as const)
+            : ('CONTROLLED' as const),
+      sourceStockId: s.sourceStockId ? String(s.sourceStockId) : null,
+      sourceStockName: s.sourceStockName ? String(s.sourceStockName) : null,
       manualTracking: Boolean(s.manualTracking),
       linkedMenuItemId: s.linkedMenuItemId ? String(s.linkedMenuItemId) : null,
       quantity: Number(s.quantity || 0),
@@ -75,6 +92,13 @@ export class SuppliersAlertsRepository extends BaseRepository {
       (s) => s.stockKind === 'COMPONENT' && s.manualTracking,
     );
     const commercialProducts = stocks.filter((s) => s.stockKind === 'PRODUCT');
+    const kitchenRawBulk = stocks.filter(
+      (s) => s.stockSection === 'KITCHEN' && s.kitchenStockType === 'RAW_BULK',
+    );
+    const kitchenControlled = stocks.filter(
+      (s) => s.stockSection === 'KITCHEN' && s.kitchenStockType !== 'RAW_BULK',
+    );
+    const beverageStocks = stocks.filter((s) => s.stockSection === 'BEVERAGE');
 
     const sumValue = (list: typeof stocks) =>
       Math.round(
@@ -103,6 +127,18 @@ export class SuppliersAlertsRepository extends BaseRepository {
         totalCount: commercialProducts.length,
         totalValueXof: commercialProductsTotalValueXof,
       },
+      kitchenRawBulk: {
+        totalCount: kitchenRawBulk.length,
+        totalValueXof: sumValue(kitchenRawBulk),
+      },
+      kitchenControlled: {
+        totalCount: kitchenControlled.length,
+        totalValueXof: sumValue(kitchenControlled),
+      },
+      beverage: {
+        totalCount: beverageStocks.length,
+        totalValueXof: sumValue(beverageStocks),
+      },
       globalTotalValueXof: rawMaterialsTotalValueXof + commercialProductsTotalValueXof,
     };
 
@@ -116,6 +152,8 @@ export class SuppliersAlertsRepository extends BaseRepository {
       unit: string;
       stockSection: 'KITCHEN' | 'BEVERAGE';
       stockKind?: 'COMPONENT' | 'PRODUCT';
+      kitchenStockType?: 'RAW_BULK' | 'CONTROLLED' | null;
+      sourceStockId?: string | null;
       manualTracking?: boolean;
       initialPurchase?: boolean;
       priceXof?: number;
@@ -132,12 +170,20 @@ export class SuppliersAlertsRepository extends BaseRepository {
     const id = generateId('stk');
     const now = new Date().toISOString();
     const cleanQty = roundStockQty(params.quantity);
+    const resolvedKitchenType: 'RAW_BULK' | 'CONTROLLED' | null =
+      params.stockSection === 'BEVERAGE'
+        ? null
+        : params.kitchenStockType === 'RAW_BULK'
+          ? 'RAW_BULK'
+          : 'CONTROLLED';
     const resolvedKind: 'COMPONENT' | 'PRODUCT' =
-      params.stockKind === 'COMPONENT'
+      resolvedKitchenType === 'RAW_BULK'
         ? 'COMPONENT'
-        : params.stockSection === 'BEVERAGE' || params.stockKind === 'PRODUCT'
-          ? 'PRODUCT'
-          : 'COMPONENT';
+        : params.stockKind === 'COMPONENT'
+          ? 'COMPONENT'
+          : params.stockSection === 'BEVERAGE' || params.stockKind === 'PRODUCT'
+            ? 'PRODUCT'
+            : 'COMPONENT';
 
     await conn('stocks').insert({
       id,
@@ -146,11 +192,16 @@ export class SuppliersAlertsRepository extends BaseRepository {
       unit: params.unit,
       stock_section: params.stockSection,
       stock_kind: resolvedKind,
+      kitchen_stock_type: resolvedKitchenType,
+      source_stock_id:
+        params.stockSection === 'KITCHEN' && resolvedKitchenType === 'CONTROLLED'
+          ? (params.sourceStockId ?? null)
+          : null,
       quantity: cleanQty,
       min_threshold: params.minThreshold,
       unit_cost_xof: params.unitCostXof,
       supplier_name: params.supplierName,
-      manual_tracking: params.manualTracking ? 1 : 0,
+      manual_tracking: resolvedKitchenType === 'RAW_BULK' ? 0 : params.manualTracking ? 1 : 0,
       updated_at: now,
     });
     if (cleanQty > 0) {
@@ -194,6 +245,7 @@ export class SuppliersAlertsRepository extends BaseRepository {
         })
         .select('mi.id', 'mi.price_xof')
         .where('mi.restaurant_id', params.rid)
+        .whereNull('mi.deleted_at')
         .whereNull('mi.stock_id')
         .where('mc.station', station)
         .whereRaw('lower(trim(mi.name)) = lower(trim(?))', [params.name])
@@ -303,6 +355,8 @@ export class SuppliersAlertsRepository extends BaseRepository {
         unit: string;
         stock_section: string;
         stock_kind: string;
+        kitchen_stock_type: 'RAW_BULK' | 'CONTROLLED' | null;
+        source_stock_id: string | null;
         manual_tracking: number;
         min_threshold: number;
         unit_cost_xof: number;
@@ -320,12 +374,17 @@ export class SuppliersAlertsRepository extends BaseRepository {
         'unit',
         conn.raw("COALESCE(stock_section, 'KITCHEN') as stock_section"),
         conn.raw("COALESCE(stock_kind, 'COMPONENT') as stock_kind"),
+        conn.raw(
+          "CASE WHEN COALESCE(stock_section, 'KITCHEN') = 'BEVERAGE' THEN NULL ELSE COALESCE(kitchen_stock_type, 'CONTROLLED') END as kitchen_stock_type",
+        ),
+        'source_stock_id',
         conn.raw('COALESCE(manual_tracking, 0) as manual_tracking'),
         'min_threshold',
         'unit_cost_xof',
         'supplier_name',
       )
       .where('restaurant_id', rid)
+      .whereNull('deleted_at')
       .whereIn('id', sorted)
       .orderBy('id', 'asc');
     if (trx && getDbClientType(conn) === 'pg') {
@@ -338,6 +397,8 @@ export class SuppliersAlertsRepository extends BaseRepository {
       unit: string;
       stock_section: string;
       stock_kind: string;
+      kitchen_stock_type: 'RAW_BULK' | 'CONTROLLED' | null;
+      source_stock_id: string | null;
       manual_tracking: number;
       min_threshold: number;
       unit_cost_xof: number;
@@ -346,6 +407,13 @@ export class SuppliersAlertsRepository extends BaseRepository {
     for (const r of rows) {
       map.set(r.id, {
         ...r,
+        kitchen_stock_type:
+          r.stock_section === 'BEVERAGE'
+            ? null
+            : r.kitchen_stock_type === 'RAW_BULK'
+              ? 'RAW_BULK'
+              : 'CONTROLLED',
+        source_stock_id: r.source_stock_id ? String(r.source_stock_id) : null,
         manual_tracking: Number(r.manual_tracking || 0),
       });
     }
@@ -366,12 +434,17 @@ export class SuppliersAlertsRepository extends BaseRepository {
         'unit',
         conn.raw("COALESCE(stock_section, 'KITCHEN') as stock_section"),
         conn.raw("COALESCE(stock_kind, 'COMPONENT') as stock_kind"),
+        conn.raw(
+          "CASE WHEN COALESCE(stock_section, 'KITCHEN') = 'BEVERAGE' THEN NULL ELSE COALESCE(kitchen_stock_type, 'CONTROLLED') END as kitchen_stock_type",
+        ),
+        'source_stock_id',
         conn.raw('COALESCE(manual_tracking, 0) as manual_tracking'),
         'min_threshold',
         'unit_cost_xof',
         'supplier_name',
       )
-      .where({ id: stockId, restaurant_id: rid });
+      .where({ id: stockId, restaurant_id: rid })
+      .whereNull('deleted_at');
     if (trx && getDbClientType(conn) === 'pg') {
       qb.forUpdate();
     }
@@ -383,6 +456,8 @@ export class SuppliersAlertsRepository extends BaseRepository {
           unit: string;
           stock_section: string;
           stock_kind: string;
+          kitchen_stock_type: 'RAW_BULK' | 'CONTROLLED' | null;
+          source_stock_id: string | null;
           manual_tracking: number;
           min_threshold: number;
           unit_cost_xof: number;
@@ -392,8 +467,65 @@ export class SuppliersAlertsRepository extends BaseRepository {
     if (!row) return undefined;
     return {
       ...row,
+      kitchen_stock_type:
+        row.stock_section === 'BEVERAGE'
+          ? null
+          : row.kitchen_stock_type === 'RAW_BULK'
+            ? ('RAW_BULK' as const)
+            : ('CONTROLLED' as const),
+      source_stock_id: row.source_stock_id ? String(row.source_stock_id) : null,
       manual_tracking: Number(row.manual_tracking || 0),
     };
+  }
+
+  async findLinkedControlledStockForBulk(
+    bulkStockId: string,
+    rid: string,
+    trx?: Knex | Knex.Transaction,
+  ) {
+    const conn = this.kx(trx);
+    const qb = conn('stocks')
+      .select(
+        'id',
+        'quantity',
+        'name',
+        'unit',
+        conn.raw("COALESCE(stock_section, 'KITCHEN') as stock_section"),
+        conn.raw("COALESCE(stock_kind, 'COMPONENT') as stock_kind"),
+        conn.raw("COALESCE(kitchen_stock_type, 'CONTROLLED') as kitchen_stock_type"),
+        'source_stock_id',
+        conn.raw('COALESCE(manual_tracking, 0) as manual_tracking'),
+        'min_threshold',
+        'unit_cost_xof',
+        'supplier_name',
+      )
+      .where({
+        restaurant_id: rid,
+        source_stock_id: bulkStockId,
+        stock_section: 'KITCHEN',
+      })
+      .whereRaw("COALESCE(kitchen_stock_type, 'CONTROLLED') = 'CONTROLLED'")
+      .whereNull('deleted_at')
+      .orderBy('id', 'asc');
+    if (trx && getDbClientType(conn) === 'pg') {
+      qb.forUpdate();
+    }
+    return (await qb.first()) as
+      | {
+          id: string;
+          quantity: number;
+          name: string;
+          unit: string;
+          stock_section: string;
+          stock_kind: string;
+          kitchen_stock_type: 'CONTROLLED';
+          source_stock_id: string | null;
+          manual_tracking: number;
+          min_threshold: number;
+          unit_cost_xof: number;
+          supplier_name: string;
+        }
+      | undefined;
   }
 
   async updateStockItem(
@@ -403,6 +535,8 @@ export class SuppliersAlertsRepository extends BaseRepository {
       name?: string;
       unit?: string;
       stockSection?: 'KITCHEN' | 'BEVERAGE';
+      kitchenStockType?: 'RAW_BULK' | 'CONTROLLED' | null;
+      sourceStockId?: string | null;
       manualTracking?: boolean;
       minThreshold?: number;
       unitCostXof?: number;
@@ -414,7 +548,24 @@ export class SuppliersAlertsRepository extends BaseRepository {
     const patch: Record<string, unknown> = {};
     if (updates.name !== undefined) patch.name = updates.name;
     if (updates.unit !== undefined) patch.unit = updates.unit;
-    if (updates.stockSection !== undefined) patch.stock_section = updates.stockSection;
+    if (updates.stockSection !== undefined) {
+      patch.stock_section = updates.stockSection;
+      if (updates.stockSection === 'BEVERAGE') {
+        patch.kitchen_stock_type = null;
+        patch.source_stock_id = null;
+      }
+    }
+    if (updates.kitchenStockType !== undefined && updates.stockSection !== 'BEVERAGE') {
+      patch.kitchen_stock_type = updates.kitchenStockType;
+      if (updates.kitchenStockType === 'RAW_BULK') {
+        patch.source_stock_id = null;
+        patch.stock_kind = 'COMPONENT';
+        patch.manual_tracking = 0;
+      }
+    }
+    if (updates.sourceStockId !== undefined && updates.stockSection !== 'BEVERAGE') {
+      patch.source_stock_id = updates.sourceStockId;
+    }
     if (typeof updates.manualTracking === 'boolean') {
       patch.manual_tracking = updates.manualTracking ? 1 : 0;
     }
@@ -425,6 +576,7 @@ export class SuppliersAlertsRepository extends BaseRepository {
       patch.updated_at = new Date().toISOString();
       await conn('stocks')
         .where({ id: stockId, restaurant_id: rid })
+        .whereNull('deleted_at')
         .update(patch);
 
       const menuPatch: Record<string, unknown> = {};
@@ -438,6 +590,7 @@ export class SuppliersAlertsRepository extends BaseRepository {
       if (Object.keys(menuPatch).length > 0) {
         await conn('menu_items')
           .where({ stock_id: stockId, restaurant_id: rid })
+          .whereNull('deleted_at')
           .update(menuPatch);
       }
     }
@@ -448,8 +601,10 @@ export class SuppliersAlertsRepository extends BaseRepository {
     rid: string,
     trx?: Knex | Knex.Transaction,
   ): Promise<number> {
-    const row = await this.kx(trx)('menu_item_recipes')
-      .where({ stock_id: stockId, restaurant_id: rid })
+    const row = await this.kx(trx)('menu_item_recipes as r')
+      .join('menu_items as m', 'm.id', 'r.menu_item_id')
+      .where({ 'r.stock_id': stockId, 'r.restaurant_id': rid })
+      .whereNull('m.deleted_at')
       .count<{ c: number | string }>('* as c')
       .first();
     return Number(row?.c || 0);
@@ -462,12 +617,15 @@ export class SuppliersAlertsRepository extends BaseRepository {
   ): Promise<{ recipes: number; menuItems: number; purchaseOrders: number }> {
     const conn = this.kx(trx);
     const [recipeRow, menuRow, poRow] = await Promise.all([
-      conn('menu_item_recipes')
-        .where({ stock_id: stockId, restaurant_id: rid })
+      conn('menu_item_recipes as r')
+        .join('menu_items as m', 'm.id', 'r.menu_item_id')
+        .where({ 'r.stock_id': stockId, 'r.restaurant_id': rid })
+        .whereNull('m.deleted_at')
         .count<{ c: number | string }>('* as c')
         .first(),
       conn('menu_items')
         .where({ stock_id: stockId, restaurant_id: rid })
+        .whereNull('deleted_at')
         .count<{ c: number | string }>('* as c')
         .first(),
       conn('purchase_order_items as poi')
@@ -488,10 +646,69 @@ export class SuppliersAlertsRepository extends BaseRepository {
     stockId: string,
     rid: string,
     trx?: Knex | Knex.Transaction,
-  ) {
-    await this.kx(trx)('stocks')
-      .where({ id: stockId, restaurant_id: rid })
+  ): Promise<string[]> {
+    const conn = this.kx(trx);
+    const now = new Date().toISOString();
+
+    const affectedRecipes = (await conn('menu_item_recipes')
+      .distinct('menu_item_id')
+      .where({ stock_id: stockId, restaurant_id: rid })) as Array<{ menu_item_id: string }>;
+    const affectedMenuItemIds = affectedRecipes.map((r) => String(r.menu_item_id));
+
+    await conn('menu_item_recipes')
+      .where({ stock_id: stockId, restaurant_id: rid })
       .del();
+
+    for (const miId of affectedMenuItemIds) {
+      const remainingLines = (await conn('menu_item_recipes as r')
+        .join('stocks as s', 's.id', 'r.stock_id')
+        .select(
+          'r.quantity_per_unit',
+          'r.recipe_unit',
+          'r.is_optional',
+          's.unit',
+          's.unit_cost_xof',
+          's.manual_tracking',
+        )
+        .where({ 'r.menu_item_id': miId, 'r.restaurant_id': rid })
+        .whereNull('s.deleted_at')) as Array<Record<string, unknown>>;
+
+      let nextCost = 0;
+      for (const rl of remainingLines) {
+        if (Boolean(rl.is_optional) || Boolean(rl.manual_tracking)) continue;
+        const q = Number(rl.quantity_per_unit || 0);
+        if (q > 0) {
+          const conv = convertStockUnit(
+            q,
+            String(rl.recipe_unit || rl.unit || ''),
+            String(rl.unit || ''),
+          );
+          const factor = 'error' in conv ? q : conv.quantity;
+          nextCost += factor * Number(rl.unit_cost_xof || 0);
+        }
+      }
+      await conn('menu_items')
+        .where({ id: miId, restaurant_id: rid })
+        .update({ cost_price_xof: Math.round(nextCost) });
+    }
+
+    await conn('menu_items')
+      .where({ stock_id: stockId, restaurant_id: rid })
+      .update({
+        stock_id: null,
+        stock_tracking_enabled: 0,
+        stock_quantity: null,
+      });
+
+    await conn('stocks')
+      .where({ source_stock_id: stockId, restaurant_id: rid })
+      .update({ source_stock_id: null, updated_at: now });
+
+    await conn('stocks')
+      .where({ id: stockId, restaurant_id: rid })
+      .update({ deleted_at: now, updated_at: now });
+
+    return affectedMenuItemIds;
   }
 
   async findCriticalStocks(rid: string, trx?: Knex | Knex.Transaction) {
@@ -508,6 +725,7 @@ export class SuppliersAlertsRepository extends BaseRepository {
         'supplier_name as supplierName',
       )
       .where('restaurant_id', rid)
+      .whereNull('deleted_at')
       .whereRaw('quantity <= min_threshold')
       .orderBy('stockSection', 'asc')
       .orderBy('name', 'asc')) as Array<{
@@ -723,6 +941,7 @@ export class SuppliersAlertsRepository extends BaseRepository {
       reason: string;
       userId: string;
       unitCostXof?: number;
+      controlSessionId?: string | null;
     },
     trx?: Knex | Knex.Transaction,
   ) {
@@ -749,13 +968,15 @@ export class SuppliersAlertsRepository extends BaseRepository {
       quantity_delta: params.delta,
       reason: params.reason,
       waste_category: '',
+      control_session_id: params.controlSessionId ?? null,
       created_by_user_id: params.userId,
       created_at: now,
     });
 
     const linkedItems = (await conn('menu_items')
       .select('id', 'price_xof')
-      .where({ stock_id: params.stockId, restaurant_id: params.rid })) as Array<{
+      .where({ stock_id: params.stockId, restaurant_id: params.rid })
+      .whereNull('deleted_at')) as Array<{
       id: string;
       price_xof: number;
     }>;

@@ -99,6 +99,9 @@ export class OperationsService extends BaseService<OperationsRepository> {
   createInventoryCount(auth: AuthContext, body: Record<string, unknown>) {
     return this.inventory.createInventoryCount(auth, body);
   }
+  validateInventoryCount(auth: AuthContext, countId: string) {
+    return this.inventory.validateInventoryCount(auth, countId);
+  }
   recordTypedWaste(auth: AuthContext, stockId: string, body: Record<string, unknown>) {
     return this.inventory.recordTypedWaste(auth, stockId, body);
   }

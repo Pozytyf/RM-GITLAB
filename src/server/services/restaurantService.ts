@@ -8,6 +8,7 @@ import * as menuCatalog from './restaurant/menuCatalogService.ts';
 import * as ordersPos from './restaurant/ordersPosService.ts';
 import * as tables from './restaurant/tablesService.ts';
 import * as stocks from './restaurant/stocksService.ts';
+import * as stockControlSessions from './restaurant/stockControlSessionsService.ts';
 import * as staffCrm from './restaurant/staffCrmService.ts';
 import * as finance from './restaurant/financeService.ts';
 import * as fne from './restaurant/fneService.ts';
@@ -123,6 +124,7 @@ export class RestaurantService extends BaseService<RestaurantRepository> {
   dispatchCriticalStockAlert = stocks.dispatchCriticalStockAlert;
   createStockItem = stocks.createStockItem;
   moveStock = stocks.moveStock;
+  transferKitchenStock = stocks.transferKitchenStock;
   reportManualStockDecrease = stocks.reportManualStockDecrease;
   updateStockItem = stocks.updateStockItem;
   deleteStockItem = stocks.deleteStockItem;
@@ -136,6 +138,11 @@ export class RestaurantService extends BaseService<RestaurantRepository> {
   dispatchCriticalStocksSummary = stocks.dispatchCriticalStocksSummary;
   getNotifications = stocks.getNotifications;
   markNotificationsRead = stocks.markNotificationsRead;
+
+  listStockControlSessions = stockControlSessions.listStockControlSessions;
+  openStockControlSession = stockControlSessions.openStockControlSession;
+  importToStockControlSession = stockControlSessions.importToStockControlSession;
+  closeStockControlSession = stockControlSessions.closeStockControlSession;
 
   getStaff = staffCrm.getStaff;
   getPinDirectory = staffCrm.getPinDirectory;

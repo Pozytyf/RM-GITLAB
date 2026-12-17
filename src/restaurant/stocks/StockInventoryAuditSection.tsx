@@ -4,8 +4,8 @@ import { Printer } from 'lucide-react';
 import {
   formatDateTimeFr,
   formatFcfa,
-  preventDecimalKeyDown,
-  sanitizeDigitsOnly,
+  parseDecimalInput,
+  sanitizeDecimalInputText,
 } from '../../utils/format';
 import type { InventoryCount, StockItem, StockSection } from '../../types';
 
@@ -25,6 +25,8 @@ interface StockInventoryAuditSectionProps {
   setCountDraftQty: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   savingCount: boolean;
   onSubmitCount: (e: React.FormEvent) => void;
+  validatingCountId?: string | null;
+  onValidateCount?: (countId: string) => void;
 }
 
 export function StockInventoryAuditSection({
@@ -43,6 +45,8 @@ export function StockInventoryAuditSection({
   setCountDraftQty,
   savingCount,
   onSubmitCount,
+  validatingCountId,
+  onValidateCount,
 }: StockInventoryAuditSectionProps) {
   const { t } = useTranslation();
   const [countHistoryFilter, setCountHistoryFilter] = useState<'ALL' | StockSection>('ALL');
@@ -66,7 +70,7 @@ export function StockInventoryAuditSection({
                 Comptage d’inventaire physique vs stock théorique
               </h2>
               <p className="text-xs text-[var(--rm-ink-muted)]">
-                Sélectionnez Cuisine, Boissons ou Complet pour réaliser des inventaires ciblés plus rapides.
+                Enregistrez le comptage physique, puis cliquez sur « Valider le stock en présence » pour appliquer les écarts aux stocks.
               </p>
             </div>
             <div className="inline-flex p-1 rounded-lg bg-[var(--rm-surface-muted)] border border-[var(--rm-border)] gap-1">
@@ -150,8 +154,8 @@ export function StockInventoryAuditSection({
                   </tr>
                 ) : (
                   scopedCountStocks.map((st) => {
-                    const rawVal = countDraftQty[st.id] ?? String(Math.max(0, Math.trunc(st.quantity)));
-                    const counted = Math.max(0, Math.trunc(Number(rawVal) || 0));
+                    const rawVal = countDraftQty[st.id] ?? String(Math.max(0, Number(st.quantity) || 0));
+                    const counted = parseDecimalInput(rawVal, 0, 0);
                     const varianceQty =
                       Math.round((counted - st.quantity) * 1000) / 1000;
                     const varianceXof = Math.round(varianceQty * st.unitCostXof);
@@ -171,14 +175,13 @@ export function StockInventoryAuditSection({
                           <input
                             type="number"
                             min={0}
-                            step={1}
-                            inputMode="numeric"
-                            onKeyDown={(e) => preventDecimalKeyDown(e)}
+                            step="any"
+                            inputMode="decimal"
                             value={rawVal}
                             onChange={(e) =>
                               setCountDraftQty((prev) => ({
                                 ...prev,
-                                [st.id]: sanitizeDigitsOnly(e.target.value),
+                                [st.id]: sanitizeDecimalInputText(e.target.value),
                               }))
                             }
                             className="w-28 px-2.5 py-1 rounded-lg border border-[var(--rm-border-input)] bg-[var(--rm-surface)] text-[var(--rm-ink)] text-right tabular-nums"
@@ -219,9 +222,10 @@ export function StockInventoryAuditSection({
               Impact total estimé :{' '}
               {formatFcfa(
                 scopedCountStocks.reduce((sum, st) => {
-                  const counted = Math.max(
+                  const counted = parseDecimalInput(
+                    countDraftQty[st.id] ?? String(st.quantity),
                     0,
-                    Math.trunc(Number(countDraftQty[st.id] ?? st.quantity) || 0),
+                    0,
                   );
                   return (
                     sum +
@@ -244,7 +248,7 @@ export function StockInventoryAuditSection({
                 data-testid="submit-inventory-count-btn"
                 className="px-4 py-2 rounded-lg bg-[#FF8738] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
-                {savingCount ? 'Validation...' : 'Valider l’inventaire'}
+                {savingCount ? 'Enregistrement...' : 'Enregistrer le comptage (à valider)'}
               </button>
             </div>
           </div>
@@ -299,8 +303,9 @@ export function StockInventoryAuditSection({
                     : cnt.stockSection === 'KITCHEN'
                       ? 'Cuisine'
                       : 'Complet';
+                const isPending = cnt.status === 'PENDING_VALIDATION';
                 return (
-                  <div key={cnt.id} className="p-5 space-y-3">
+                  <div key={cnt.id} className="p-5 space-y-3" data-testid={`inventory-count-card-${cnt.id}`}>
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
@@ -309,8 +314,14 @@ export function StockInventoryAuditSection({
                           </span>
                           <span className="text-[11px] text-[var(--rm-ink-muted)]">
                             · {secLabel} ·{' '}
-                            <span className="font-semibold text-[#14B8A6]">
-                              Validé
+                            <span
+                              className={`font-semibold ${
+                                isPending ? 'text-[#D97706]' : 'text-[#14B8A6]'
+                              }`}
+                            >
+                              {isPending
+                                ? 'En attente de validation en présence'
+                                : 'Stock en présence validé'}
                             </span>
                           </span>
                         </div>
@@ -321,7 +332,7 @@ export function StockInventoryAuditSection({
                           {cnt.notes ? ` · ${cnt.notes}` : ''}
                         </p>
                       </div>
-                      <div className="flex items-center gap-3">
+                      <div className="flex flex-wrap items-center gap-2.5">
                         <span
                           className={`font-extrabold text-sm tabular-nums ${
                             cnt.totalVarianceXof < 0
@@ -333,6 +344,19 @@ export function StockInventoryAuditSection({
                         >
                           Écart : {formatFcfa(cnt.totalVarianceXof)}
                         </span>
+                        {isPending && canWriteStocks && onValidateCount && (
+                          <button
+                            type="button"
+                            data-testid={`validate-inventory-count-${cnt.id}`}
+                            disabled={validatingCountId === cnt.id}
+                            onClick={() => onValidateCount(cnt.id)}
+                            className="px-3.5 py-1.5 rounded-lg bg-[#14B8A6] hover:bg-[#0D9488] text-white text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                          >
+                            {validatingCountId === cnt.id
+                              ? 'Validation...'
+                              : 'Valider le stock en présence'}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() =>

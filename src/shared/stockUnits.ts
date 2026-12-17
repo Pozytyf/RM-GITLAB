@@ -1,6 +1,6 @@
 export type StockOutPolicy = 'ALLOW_NEGATIVE' | 'BLOCK_ON_INSUFFICIENT';
 
-type UnitDimension = 'MASS' | 'VOLUME' | 'POULTRY';
+type UnitDimension = 'MASS' | 'VOLUME' | 'POULTRY' | 'PIECE' | 'UNIT';
 
 const UNIT_CONVERSIONS: Record<
   string,
@@ -32,6 +32,27 @@ const UNIT_CONVERSIONS: Record<
   'demi-poulet': { dimension: 'POULTRY', factorToBase: 1 },
   'demi poulet': { dimension: 'POULTRY', factorToBase: 1 },
   poulet: { dimension: 'POULTRY', factorToBase: 2 },
+  poulets: { dimension: 'POULTRY', factorToBase: 2 },
+
+  // Pieces base: demi-piece (1 piece = 2 demi-pieces)
+  'demi-pièce': { dimension: 'PIECE', factorToBase: 1 },
+  'demi pièce': { dimension: 'PIECE', factorToBase: 1 },
+  'demi-piece': { dimension: 'PIECE', factorToBase: 1 },
+  'demi piece': { dimension: 'PIECE', factorToBase: 1 },
+  pièce: { dimension: 'PIECE', factorToBase: 2 },
+  pièces: { dimension: 'PIECE', factorToBase: 2 },
+  piece: { dimension: 'PIECE', factorToBase: 2 },
+  pieces: { dimension: 'PIECE', factorToBase: 2 },
+
+  // Discrete unit base: demi-unite (1 unite = 2 demi-unites)
+  'demi-unité': { dimension: 'UNIT', factorToBase: 1 },
+  'demi unité': { dimension: 'UNIT', factorToBase: 1 },
+  'demi-unite': { dimension: 'UNIT', factorToBase: 1 },
+  'demi unite': { dimension: 'UNIT', factorToBase: 1 },
+  unité: { dimension: 'UNIT', factorToBase: 2 },
+  unités: { dimension: 'UNIT', factorToBase: 2 },
+  unite: { dimension: 'UNIT', factorToBase: 2 },
+  unites: { dimension: 'UNIT', factorToBase: 2 },
 };
 
 export function normalizeStockUnit(raw?: string | null): string {

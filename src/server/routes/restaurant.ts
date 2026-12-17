@@ -56,6 +56,10 @@ import {
   stockAlertConfigSchema,
   subscriptionCheckoutSchema,
   subscriptionVerifySchema,
+  transferKitchenStockSchema,
+  openStockControlSessionSchema,
+  importToStockControlSessionSchema,
+  closeStockControlSessionSchema,
   transferTableSchema,
   updateB2bInvoiceSchema,
   updateB2bStatusSchema,
@@ -349,6 +353,35 @@ restaurantRouter.post(
   requirePermission('stocks:report-decrease'),
   validateBody(reportManualStockDecreaseSchema),
   restaurantController.reportManualStockDecrease,
+);
+restaurantRouter.post(
+  '/stocks/kitchen-transfer',
+  requirePermission('stocks:write'),
+  validateBody(transferKitchenStockSchema),
+  restaurantController.transferKitchenStock,
+);
+restaurantRouter.get(
+  '/stock-control-sessions',
+  requirePermission('stocks:read'),
+  restaurantController.listStockControlSessions,
+);
+restaurantRouter.post(
+  '/stock-control-sessions',
+  requirePermission('stocks:write'),
+  validateBody(openStockControlSessionSchema),
+  restaurantController.openStockControlSession,
+);
+restaurantRouter.post(
+  '/stock-control-sessions/:id/import',
+  requirePermission('stocks:write'),
+  validateBody(importToStockControlSessionSchema),
+  restaurantController.importToStockControlSession,
+);
+restaurantRouter.post(
+  '/stock-control-sessions/:id/close',
+  requirePermission('stocks:write'),
+  validateBody(closeStockControlSessionSchema),
+  restaurantController.closeStockControlSession,
 );
 restaurantRouter.post(
   '/stocks/:id/move',
@@ -689,6 +722,11 @@ restaurantRouter.post(
   requirePermission('stocks:write'),
   validateBody(createInventoryCountSchema),
   operationsController.createInventoryCount,
+);
+restaurantRouter.post(
+  '/inventory-counts/:id/validate',
+  requirePermission('stocks:write'),
+  operationsController.validateInventoryCount,
 );
 restaurantRouter.post(
   '/stocks/:id/waste',

@@ -276,7 +276,7 @@ export class SuperadminRepository extends BaseRepository {
           `(SELECT COUNT(*) FROM restaurant_members rm WHERE rm.restaurant_id = r.id AND rm.status = 'ACTIVE') as "staffCount"`,
         ),
         conn.raw(
-          `(SELECT COUNT(*) FROM menu_items mi WHERE mi.restaurant_id = r.id) as "menuItemsCount"`,
+          `(SELECT COUNT(*) FROM menu_items mi WHERE mi.restaurant_id = r.id AND mi.deleted_at IS NULL) as "menuItemsCount"`,
         ),
       )
       .where('r.id', rid)

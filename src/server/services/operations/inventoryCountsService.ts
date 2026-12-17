@@ -1,4 +1,5 @@
 import { generateId, withTransaction } from '../../db.ts';
+import { getDbClientType } from '../../knex.ts';
 import { type AuthContext, recordAudit } from '../../auth.ts';
 import { operationsRepository, OperationsRepository } from '../../repositories/operationsRepository.ts';
 import { restaurantRepository } from '../../repositories/restaurantRepository.ts';
@@ -28,6 +29,7 @@ export class InventoryCountsService extends BaseService<OperationsRepository> {
       rawSection === 'KITCHEN' || rawSection === 'BEVERAGE'
         ? rawSection
         : 'ALL';
+    const validateImmediately = body?.validateImmediately !== false;
     const title =
       typeof body?.title === 'string' && body.title.trim().length >= 2
         ? body.title.trim()
@@ -55,11 +57,11 @@ export class InventoryCountsService extends BaseService<OperationsRepository> {
         restaurant_id: rid,
         title,
         stock_section: stockSection,
-        status: 'VALIDATED',
+        status: validateImmediately ? 'VALIDATED' : 'PENDING_VALIDATION',
         notes: String(body?.notes || '').slice(0, 400),
         total_variance_xof: 0,
         created_by_name: auth.fullName,
-        validated_at: now,
+        validated_at: validateImmediately ? now : null,
         created_at: now,
       });
 
@@ -70,10 +72,10 @@ export class InventoryCountsService extends BaseService<OperationsRepository> {
         const line = (raw || {}) as { stockId?: unknown; countedQty?: unknown };
         const stockId = String(line.stockId || '').trim();
         const countedQty = Number(line.countedQty);
-        if (!stockId || !Number.isFinite(countedQty) || !Number.isInteger(countedQty) || countedQty < 0) {
-          throw new AppError(400, 'La quantité comptée doit être un nombre entier positif ou nul.');
+        if (!stockId || !Number.isFinite(countedQty) || countedQty < 0) {
+          throw new AppError(400, 'La quantité comptée doit être positive ou nulle.');
         }
-        parsedLines.push({ stockId, countedQty });
+        parsedLines.push({ stockId, countedQty: roundStockQty(countedQty) });
       }
 
       const stockIds = parsedLines.map((line) => line.stockId);
@@ -106,7 +108,6 @@ export class InventoryCountsService extends BaseService<OperationsRepository> {
         const unitCost = Number(stock.unit_cost_xof || 0);
         const varianceXof = Math.round(varianceQty * unitCost);
         totalVarianceXof += varianceXof;
-        stock.quantity = roundedCounted;
 
         await trx('inventory_count_lines').insert({
           id: generateId('icl'),
@@ -121,22 +122,19 @@ export class InventoryCountsService extends BaseService<OperationsRepository> {
           variance_xof: varianceXof,
         });
 
-        if (varianceQty !== 0) {
-          await trx('stocks')
-            .where({ id: stock.id, restaurant_id: rid })
-            .update({ quantity: roundedCounted, updated_at: now });
-
-          await trx('stock_movements').insert({
-            id: generateId('smv'),
-            restaurant_id: rid,
-            stock_id: stock.id,
-            movement_type: 'INVENTORY',
-            quantity_delta: varianceQty,
-            reason: `Inventaire : ${title}`,
-            waste_category: '',
-            created_by_user_id: auth.userId,
-            created_at: now,
-          });
+        if (validateImmediately && varianceQty !== 0) {
+          await restaurantRepository.applyStockMovement(
+            {
+              rid,
+              stockId: stock.id,
+              nextQty: roundedCounted,
+              movementType: 'INVENTORY',
+              delta: varianceQty,
+              reason: `Inventaire : ${title}`,
+              userId: auth.userId,
+            },
+            trx,
+          );
 
           if (roundedCounted <= Number(stock.min_threshold)) {
             lowStocksTriggered.push({
@@ -162,14 +160,159 @@ export class InventoryCountsService extends BaseService<OperationsRepository> {
         actorEmail: auth.email,
         actorRole: auth.role,
         restaurantId: rid,
-        action: 'INVENTORY_COUNT_VALIDATED',
+        action: validateImmediately
+          ? 'INVENTORY_COUNT_VALIDATED'
+          : 'INVENTORY_COUNT_RECORDED_PENDING',
         targetType: 'INVENTORY_COUNT',
         targetId: countId,
         details: `${title} (${stockSection}) · Écart valorisé ${totalVarianceXof} FCFA`,
       });
     });
 
+    if (validateImmediately) {
+      broadcastRestaurantEvent(rid, 'stock:updated', { inventoryCountId: countId });
+
+      for (const low of lowStocksTriggered) {
+        await restaurantService.dispatchCriticalStockAlert({
+          restaurantId: rid,
+          auth,
+          stockId: low.id,
+          stockName: low.name,
+          stockSection: low.stockSection,
+          quantity: low.quantity,
+          minThreshold: low.minThreshold,
+          unit: low.unit,
+          supplierName: low.supplierName,
+        });
+      }
+    }
+
+    const counts = await operationsRepository.findInventoryCounts(rid);
+    return counts.find((c) => c.id === countId);
+  }
+
+  async validateInventoryCount(auth: AuthContext, countId: string) {
+    const rid = auth.restaurantId!;
+    const now = new Date().toISOString();
+    const lowStocksTriggered: Array<{
+      id: string;
+      name: string;
+      stockSection: 'KITCHEN' | 'BEVERAGE';
+      quantity: number;
+      minThreshold: number;
+      unit: string;
+      supplierName: string;
+    }> = [];
+
+    await withTransaction(async (trx) => {
+      const qb = trx('inventory_counts')
+        .select('*')
+        .where({ id: countId, restaurant_id: rid });
+      if (getDbClientType(trx) === 'pg') {
+        qb.forUpdate();
+      }
+      const header = (await qb.first()) as Record<string, unknown> | undefined;
+      if (!header) {
+        throw new AppError(404, 'Session d’inventaire introuvable.');
+      }
+      if (header.status !== 'PENDING_VALIDATION') {
+        throw new AppError(
+          409,
+          'Cet inventaire a déjà été validé pour le stock en présence.',
+        );
+      }
+
+      const lines = (await trx('inventory_count_lines')
+        .select('*')
+        .where('inventory_count_id', countId)) as Array<Record<string, unknown>>;
+
+      const stockIds = lines.map((l) => String(l.stock_id));
+      const stockMap = await restaurantRepository.findStocksForUpdate(
+        stockIds,
+        rid,
+        trx,
+      );
+
+      let totalVarianceXof = 0;
+      const title = String(header.title || 'Inventaire');
+
+      for (const line of lines) {
+        const stockId = String(line.stock_id);
+        const stock = stockMap.get(stockId);
+        if (!stock) {
+          throw new AppError(
+            404,
+            `L’article « ${String(line.stock_name || stockId)} » n’existe plus dans le stock actif.`,
+          );
+        }
+
+        const expectedQty = Number(stock.quantity || 0);
+        const countedQty = roundStockQty(Number(line.counted_qty || 0));
+        const varianceQty = roundStockQty(countedQty - expectedQty);
+        const unitCost = Number(stock.unit_cost_xof || 0);
+        const varianceXof = Math.round(varianceQty * unitCost);
+        totalVarianceXof += varianceXof;
+
+        await trx('inventory_count_lines')
+          .where({ id: String(line.id), inventory_count_id: countId })
+          .update({
+            expected_qty: expectedQty,
+            variance_qty: varianceQty,
+            unit_cost_xof: unitCost,
+            variance_xof: varianceXof,
+          });
+
+        if (varianceQty !== 0) {
+          await restaurantRepository.applyStockMovement(
+            {
+              rid,
+              stockId: stock.id,
+              nextQty: countedQty,
+              movementType: 'INVENTORY',
+              delta: varianceQty,
+              reason: `Validation stock en présence : ${title}`,
+              userId: auth.userId,
+            },
+            trx,
+          );
+
+          if (countedQty <= Number(stock.min_threshold)) {
+            lowStocksTriggered.push({
+              id: stock.id,
+              name: stock.name,
+              stockSection:
+                stock.stock_section === 'BEVERAGE' ? 'BEVERAGE' : 'KITCHEN',
+              quantity: countedQty,
+              minThreshold: Number(stock.min_threshold),
+              unit: stock.unit,
+              supplierName: stock.supplier_name || '',
+            });
+          }
+        }
+      }
+
+      await trx('inventory_counts')
+        .where({ id: countId, restaurant_id: rid })
+        .update({
+          status: 'VALIDATED',
+          validated_at: now,
+          total_variance_xof: totalVarianceXof,
+        });
+
+      await recordAudit(trx, {
+        actorUserId: auth.userId,
+        actorEmail: auth.email,
+        actorRole: auth.role,
+        restaurantId: rid,
+        action: 'INVENTORY_COUNT_VALIDATED',
+        targetType: 'INVENTORY_COUNT',
+        targetId: countId,
+        details: `Validation stock en présence : ${title} · Écart valorisé ${totalVarianceXof} FCFA`,
+      });
+    });
+
     broadcastRestaurantEvent(rid, 'stock:updated', { inventoryCountId: countId });
+    broadcastRestaurantEvent(rid, 'menu:updated', { inventoryCountId: countId });
 
     for (const low of lowStocksTriggered) {
       await restaurantService.dispatchCriticalStockAlert({
@@ -204,11 +347,11 @@ export class InventoryCountsService extends BaseService<OperationsRepository> {
         'Catégorie de perte invalide (EXPIRED, BROKEN ou COMPLIMENTARY).',
       );
     }
-    if (!Number.isFinite(qty) || !Number.isInteger(qty) || qty <= 0) {
-      throw new AppError(400, 'La quantité de perte doit être un nombre entier positif.');
+    if (!Number.isFinite(qty) || qty <= 0) {
+      throw new AppError(400, 'La quantité de perte doit être strictement positive.');
     }
 
-    const roundedDelta = qty;
+    const roundedDelta = roundStockQty(qty);
     const now = new Date().toISOString();
     const labels: Record<string, string> = {
       EXPIRED: 'Péremption',

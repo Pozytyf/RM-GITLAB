@@ -272,6 +272,7 @@ export class OrdersPaymentsRepository extends BaseRepository {
         'c.station',
       )
       .where({ 'm.id': menuItemId, 'm.restaurant_id': rid })
+      .whereNull('m.deleted_at')
       .first()) as Record<string, unknown> | undefined;
   }
 

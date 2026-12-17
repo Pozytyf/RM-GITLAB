@@ -43,6 +43,8 @@ export const MIGRATION_TABLE_ORDER: ReadonlyArray<{
   { table: 'cash_register_sessions', conflictColumn: 'id' },
   { table: 'stocks', conflictColumn: 'id' },
   { table: 'menu_item_recipes', conflictColumn: 'id' },
+  { table: 'stock_control_sessions', conflictColumn: 'id' },
+  { table: 'stock_control_session_lines', conflictColumn: 'id' },
   { table: 'stock_movements', conflictColumn: 'id' },
   { table: 'stock_alert_settings', conflictColumn: 'restaurant_id' },
   { table: 'notifications', conflictColumn: 'id' },
