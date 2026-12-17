@@ -147,9 +147,12 @@ export async function migrateLegacyPosOfflineData(scope: string, restaurantId: s
   const legacyQueueKey = `restomax_pos_queue_v1:${restaurantId}`;
   let localSnapshot: PosSnapshot | undefined;
   let localQueue: OfflineQueueEntry[] = [];
+  let hadLocalSnapshot = false;
+  let hadLocalQueue = false;
 
   if (legacyStorage) {
     const rawSnapshot = legacyStorage.getItem(legacySnapshotKey);
+    hadLocalSnapshot = rawSnapshot !== null;
     if (rawSnapshot !== null) {
       try {
         localSnapshot = JSON.parse(rawSnapshot) as PosSnapshot;
@@ -162,6 +165,7 @@ export async function migrateLegacyPosOfflineData(scope: string, restaurantId: s
     }
 
     const rawQueue = legacyStorage.getItem(legacyQueueKey);
+    hadLocalQueue = rawQueue !== null;
     if (rawQueue !== null) {
       let parsed: unknown;
       try {
@@ -217,6 +221,12 @@ export async function migrateLegacyPosOfflineData(scope: string, restaurantId: s
     }
   }
 
+  if (snapshot && snapshot.restaurantId !== restaurantId) {
+    throw new Error('Le snapshot IndexedDB historique ne correspond pas au restaurant ; il est conservé.');
+  }
+  if (indexedDbQueue.some(entry => !entry || entry.restaurantId !== restaurantId || typeof entry.localId !== 'string' || !entry.localId)) {
+    throw new Error('La file IndexedDB historique contient des entrées hors périmètre ; elle est conservée.');
+  }
   if (snapshot && localSnapshot && JSON.stringify(snapshot) !== JSON.stringify(localSnapshot)) {
     throw new Error('Deux snapshots POS historiques différents ont été trouvés. Aucune donnée n’a été supprimée ; contactez le support avant migration.');
   }
@@ -252,8 +262,8 @@ export async function migrateLegacyPosOfflineData(scope: string, restaurantId: s
 
   // Remove legacy localStorage values only after verified encrypted copies exist.
   if (legacyStorage) {
-    if (localSnapshot) legacyStorage.removeItem(legacySnapshotKey);
-    if (localQueue.length > 0) legacyStorage.removeItem(legacyQueueKey);
+    if (hadLocalSnapshot) legacyStorage.removeItem(legacySnapshotKey);
+    if (hadLocalQueue) legacyStorage.removeItem(legacyQueueKey);
   }
 
   // Delete only this restaurant's rows from the legacy IndexedDB, after verification.
@@ -269,11 +279,9 @@ export async function migrateLegacyPosOfflineData(scope: string, restaurantId: s
         const tx = legacyAgain.transaction(stores, 'readwrite');
         if (stores.includes('snapshots')) tx.objectStore('snapshots').delete(restaurantId);
         if (stores.includes('queue')) {
-          const q = legacyAgain.transaction ? tx.objectStore('queue') : null;
-          if (q) {
-            const rows = await requestValue<OfflineQueueEntry[]>(q.index(QUEUE_INDEX).getAll(restaurantId));
-            rows.forEach(entry => q.delete(entry.localId));
-          }
+          const q = tx.objectStore('queue');
+          const rows = await requestValue<OfflineQueueEntry[]>(q.index(QUEUE_INDEX).getAll(restaurantId));
+          rows.forEach(entry => q.delete(entry.localId));
         }
         await transactionDone(tx);
       }
