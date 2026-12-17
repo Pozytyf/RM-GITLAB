@@ -140,6 +140,7 @@ test('1. Production forbids simulated payments and rejects pay_sim_* tokens', as
       await withTempEnv(
         {
           NODE_ENV: 'production',
+          APP_URL: 'https://restomax.example.test',
           JWT_SECRET: 'b'.repeat(64),
           ALLOW_SIMULATED_PAYMENTS: undefined,
           PAYMENT_PUBLIC_KEY: undefined,
