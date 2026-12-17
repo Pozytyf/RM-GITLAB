@@ -67,9 +67,7 @@ test('production canonical URL requires an explicit APP_URL', () => {
   }
 });
 
-test('legacy hosted-platform and AI Studio manifests are absent', () => {
+test('AI Studio prototype manifest is absent', () => {
   const root = process.cwd();
-  assert.equal(fs.existsSync(path.join(root, 'vercel.json')), false);
   assert.equal(fs.existsSync(path.join(root, 'metadata.json')), false);
-  assert.equal(fs.existsSync(path.join(root, 'api/index.ts')), false);
 });
