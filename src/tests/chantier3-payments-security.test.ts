@@ -140,7 +140,7 @@ test('1. Production forbids simulated payments and rejects pay_sim_* tokens', as
       await withTempEnv(
         {
           NODE_ENV: 'production',
-          JWT_SECRET: 'b'.repeat(32),
+          JWT_SECRET: 'b'.repeat(64),
           ALLOW_SIMULATED_PAYMENTS: undefined,
           PAYMENT_PUBLIC_KEY: undefined,
           PAYMENT_SECRET_KEY: undefined,
