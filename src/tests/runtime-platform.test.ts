@@ -45,41 +45,25 @@ test('PostgreSQL pool defaults are suitable for a persistent Node.js server', ()
   }
 });
 
-test('production canonical URL requires APP_URL or the configured public host', () => {
-  const prev = {
-    appUrl: process.env.APP_URL,
-    nodeEnv: process.env.NODE_ENV,
-    railwayDomain: process.env.RAILWAY_PUBLIC_DOMAIN,
-  };
-
+test('production canonical URL requires an explicit APP_URL', () => {
+  const prevAppUrl = process.env.APP_URL;
+  const prevNodeEnv = process.env.NODE_ENV;
   try {
     delete process.env.APP_URL;
-    delete process.env.RAILWAY_PUBLIC_DOMAIN;
     process.env.NODE_ENV = 'production';
-
     const fakeReq = {
       get: () => undefined,
       headers: {},
       secure: true,
     } as unknown as Request;
-
     assert.throws(() => resolveSafeBaseUrl(fakeReq), /APP_URL/);
-
-    process.env.RAILWAY_PUBLIC_DOMAIN = 'restomax-prod.example.com';
-    assert.equal(
-      resolveSafeBaseUrl(fakeReq),
-      'https://restomax-prod.example.com',
-    );
-
     process.env.APP_URL = 'https://restomax.example.com/path';
     assert.equal(resolveSafeBaseUrl(fakeReq), 'https://restomax.example.com');
   } finally {
-    if (prev.appUrl === undefined) delete process.env.APP_URL;
-    else process.env.APP_URL = prev.appUrl;
-    if (prev.nodeEnv === undefined) delete process.env.NODE_ENV;
-    else process.env.NODE_ENV = prev.nodeEnv;
-    if (prev.railwayDomain === undefined) delete process.env.RAILWAY_PUBLIC_DOMAIN;
-    else process.env.RAILWAY_PUBLIC_DOMAIN = prev.railwayDomain;
+    if (prevAppUrl === undefined) delete process.env.APP_URL;
+    else process.env.APP_URL = prevAppUrl;
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
   }
 });
 
