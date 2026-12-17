@@ -44,8 +44,27 @@ jobs:
       - name: Production build
         run: |
           JWT_SECRET="$(openssl rand -hex 32)" NODE_ENV=production npm run build
-      - name: Docker image build
-        run: docker build --tag restomax:ci .
+      - name: Docker build, startup and graceful shutdown smoke test
+        run: |
+          docker build --tag restomax:ci .
+          JWT_SECRET="$(openssl rand -hex 32)"
+          APP_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+          SUPERADMIN_BOOTSTRAP_SECRET="$(openssl rand -hex 32)"
+          docker run --detach --name restomax-ci --publish 3000:3000 \\
+            --env NODE_ENV=production \\
+            --env DATABASE_CLIENT=sqlite \\
+            --env DATABASE_PATH=/tmp/restomax-ci.db \\
+            --env ALLOW_SQLITE_IN_PROD=true \\
+            --env JWT_SECRET="$JWT_SECRET" \\
+            --env APP_ENCRYPTION_KEY="$APP_ENCRYPTION_KEY" \\
+            --env SUPERADMIN_BOOTSTRAP_SECRET="$SUPERADMIN_BOOTSTRAP_SECRET" \\
+            restomax:ci
+          trap 'docker logs restomax-ci || true; docker rm -f restomax-ci || true' EXIT
+          curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-connrefused \\
+            http://127.0.0.1:3000/api/health
+          docker stop --time 15 restomax-ci
+          test "$(docker inspect --format='{{.State.ExitCode}}' restomax-ci)" = "0"
+          docker logs restomax-ci | grep -F 'Signal SIGTERM reçu'
       - name: Dependency vulnerability audit
         run: npm audit --audit-level=high
 
