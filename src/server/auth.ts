@@ -26,7 +26,7 @@ let cachedDevJwtSecret: string | null = null;
 export function getJwtSecret(): string {
   const configured = process.env.JWT_SECRET?.trim();
   const isProdRuntime =
-    process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
+    process.env.NODE_ENV === 'production';
   const allowEphemeral = process.env.ALLOW_EPHEMERAL_JWT_SECRET === 'true';
 
   if (isProdRuntime && !allowEphemeral) {

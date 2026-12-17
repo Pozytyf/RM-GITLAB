@@ -128,18 +128,42 @@ async function startServer() {
     }
     try {
       stopEmailQueueWorker();
+
+      // Stop accepting new HTTP requests and drain existing connections.
+      const httpClosePromise = new Promise<void>((resolve) => {
+        const forceCloseTimer = setTimeout(() => {
+          httpServer.closeAllConnections?.();
+          resolve();
+        }, 10_000);
+        httpServer.close(() => {
+          clearTimeout(forceCloseTimer);
+          resolve();
+        });
+      });
+      httpServer.closeIdleConnections?.();
+
+      // Give WebSocket clients time to close cleanly before terminating stragglers.
+      const wsClosePromise = new Promise<void>((resolve) => {
+        const forceCloseTimer = setTimeout(() => {
+          for (const client of wss.clients) client.terminate();
+          resolve();
+        }, 5_000);
+        wss.close(() => {
+          clearTimeout(forceCloseTimer);
+          resolve();
+        });
+        for (const client of wss.clients) {
+          client.close(1001, 'Server shutting down');
+        }
+      });
+
+      await Promise.all([httpClosePromise, wsClosePromise]);
       await closeClusterPubSub();
-      await new Promise<void>((resolve) => {
-        wss.close(() => resolve());
-      });
-      await new Promise<void>((resolve) => {
-        httpServer.close(() => resolve());
-      });
       await closeDatabase();
-      process.exit(0);
+      process.exitCode = 0;
     } catch (err) {
       console.error('[Server] Erreur lors de la fermeture propre:', err);
-      process.exit(1);
+      process.exitCode = 1;
     }
   };
 
