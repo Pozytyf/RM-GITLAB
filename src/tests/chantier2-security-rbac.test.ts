@@ -7,7 +7,7 @@ import { assertJwtConfig, getJwtSecret } from '../server/auth.ts';
 import { closeDatabase, getKnex, initTestDatabase } from '../server/db.ts';
 import { assertWithinRateLimit, clearRateLimit, recordRateLimitHit } from '../server/rateLimit.ts';
 
-function withTempEnv(
+async function withTempEnv(
   vars: Record<string, string | undefined>,
   fn: () => void | Promise<void>,
 ): Promise<void> {
@@ -20,7 +20,9 @@ function withTempEnv(
       process.env[k] = vars[k];
     }
   }
-  return Promise.resolve(fn()).finally(() => {
+  try {
+    await fn();
+  } finally {
     for (const k of Object.keys(prev)) {
       if (prev[k] === undefined) {
         delete process.env[k];
@@ -28,10 +30,10 @@ function withTempEnv(
         process.env[k] = prev[k];
       }
     }
-  });
+  }
 }
 
-test('1. Production JWT_SECRET validation rejects missing or short secret and accepts 32+ char secret', async () => {
+test('1. Production JWT_SECRET validation rejects missing or short secret and accepts 64+ char secret', async () => {
   await withTempEnv(
     {
       NODE_ENV: 'production',
@@ -52,7 +54,7 @@ test('1. Production JWT_SECRET validation rejects missing or short secret and ac
       ALLOW_EPHEMERAL_JWT_SECRET: undefined,
     },
     () => {
-      assert.throws(() => assertJwtConfig(), /32/i);
+      assert.throws(() => assertJwtConfig(), /64/i);
     },
   );
 
@@ -60,12 +62,12 @@ test('1. Production JWT_SECRET validation rejects missing or short secret and ac
     {
       NODE_ENV: 'production',
       VERCEL: '1',
-      JWT_SECRET: 'a'.repeat(32),
+      JWT_SECRET: 'a'.repeat(64),
       ALLOW_EPHEMERAL_JWT_SECRET: undefined,
     },
     () => {
       assert.doesNotThrow(() => assertJwtConfig());
-      assert.equal(getJwtSecret().length, 32);
+      assert.equal(getJwtSecret().length, 64);
     },
   );
 });
