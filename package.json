@@ -27,19 +27,7 @@
     "test:unit:ci": "for f in src/tests/*.test.ts; do echo \"Running $f\"; timeout --signal=TERM --kill-after=15s 300s tsx --test \"$f\" || exit 1; done"
   },
   "dependencies": {
-    "@playwright/test": "^1.65.1",
-    "@tailwindcss/vite": "^4.3.3",
-    "@types/bcryptjs": "^2.4.6",
-    "@types/better-sqlite3": "^9.6.0",
-    "@types/cookie-parser": "^1.4.10",
-    "@types/google.maps": "^3.67.1",
-    "@types/jsonwebtoken": "^9.0.10",
-    "@types/nodemailer": "^8.0.2",
-    "@types/pg": "^8.23.1",
-    "@types/qrcode": "^1.5.6",
-    "@types/ws": "^8.18.2",
     "@vis.gl/react-google-maps": "^1.10.2",
-    "@vitejs/plugin-react": "^6.1.1",
     "bcryptjs": "^3.0.3",
     "better-sqlite3": "^13.2.0",
     "cookie-parser": "^1.4.7",
@@ -59,7 +47,6 @@
     "react-i18next": "^18.0.3",
     "react-router-dom": "^7.18.6",
     "tsx": "^4.21.0",
-    "vite": "^8.3.0",
     "ws": "^8.23.0",
     "zod": "^4.6.7"
   },
@@ -77,6 +64,19 @@
     "tailwindcss": "^4.3.3",
     "ts-jest": "^29.4.15",
     "typescript": "^5.9.3",
-    "vite-plugin-pwa": "^2.0.0"
+    "vite-plugin-pwa": "^2.0.0",
+    "@playwright/test": "^1.65.1",
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/bcryptjs": "^2.4.6",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/cookie-parser": "^1.4.10",
+    "@types/google.maps": "^3.67.1",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/nodemailer": "^8.0.2",
+    "@types/pg": "^8.23.1",
+    "@types/qrcode": "^1.5.6",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^6.1.1",
+    "vite": "^8.3.0"
   }
 }
