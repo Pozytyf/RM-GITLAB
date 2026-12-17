@@ -32,7 +32,7 @@ jobs:
         run: npm ci
       - name: Platform provider residue scan
         run: |
-          if rg -n -i '(vercel|railway|aistudio|ai[ _-]*studio)' src server.ts Dockerfile .dockerignore package.json vite.config.ts; then
+          if rg -n -i '(vercel|railway|aistudio|ai[ _-]*studio)' src scripts server.ts Dockerfile .dockerignore package.json vite.config.ts; then
             echo "Platform-specific references remain in application code or runtime configuration."
             exit 1
           fi
