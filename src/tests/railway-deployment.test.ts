@@ -12,12 +12,10 @@ import { resolveSafeBaseUrl } from '../server/controllers/authController.ts';
 test('resolveSafeBaseUrl falls back to RAILWAY_PUBLIC_DOMAIN when APP_URL is omitted on Railway', () => {
   const prevAppUrl = process.env.APP_URL;
   const prevNodeEnv = process.env.NODE_ENV;
-  const prevVercel = process.env.VERCEL;
   const prevRailwayDomain = process.env.RAILWAY_PUBLIC_DOMAIN;
 
   try {
     delete process.env.APP_URL;
-    delete process.env.VERCEL;
     process.env.NODE_ENV = 'production';
     process.env.RAILWAY_PUBLIC_DOMAIN = 'restomax-prod.up.railway.app';
 
@@ -36,8 +34,6 @@ test('resolveSafeBaseUrl falls back to RAILWAY_PUBLIC_DOMAIN when APP_URL is omi
     else process.env.APP_URL = prevAppUrl;
     if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = prevNodeEnv;
-    if (prevVercel === undefined) delete process.env.VERCEL;
-    else process.env.VERCEL = prevVercel;
     if (prevRailwayDomain === undefined) delete process.env.RAILWAY_PUBLIC_DOMAIN;
     else process.env.RAILWAY_PUBLIC_DOMAIN = prevRailwayDomain;
   }
