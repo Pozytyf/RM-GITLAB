@@ -24,15 +24,6 @@ export function resolveSafeBaseUrl(req: Request): string {
     }
     return parsed.origin;
   }
-  if (process.env.RAILWAY_PUBLIC_DOMAIN) {
-    const railwayHost = String(process.env.RAILWAY_PUBLIC_DOMAIN)
-      .trim()
-      .replace(/^https?:\/\//i, '')
-      .replace(/\/.*$/, '');
-    if (/^[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(railwayHost)) {
-      return `https://${railwayHost}`;
-    }
-  }
   if (isProductionRuntime) {
     throw new Error('APP_URL HTTPS doit être configurée en production.');
   }
