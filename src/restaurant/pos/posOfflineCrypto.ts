@@ -58,6 +58,12 @@ function fromBase64(value: string): Uint8Array {
   return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 }
 
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer as ArrayBuffer;
+}
+
 function randomBytes(length: number): Uint8Array {
   return webCrypto().getRandomValues(new Uint8Array(length));
 }
@@ -82,7 +88,7 @@ async function derivePassphraseKey(
     ['deriveKey'],
   );
   return webCrypto().subtle.deriveKey(
-    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations },
+    { name: 'PBKDF2', hash: 'SHA-256', salt: toArrayBuffer(salt), iterations },
     material,
     { name: 'AES-GCM', length: 256 },
     false,
@@ -97,9 +103,9 @@ async function encryptBytes(
 ): Promise<{ iv: string; ciphertext: string }> {
   const iv = randomBytes(IV_BYTES);
   const encrypted = await webCrypto().subtle.encrypt(
-    { name: 'AES-GCM', iv, additionalData, tagLength: 128 },
+    { name: 'AES-GCM', iv: toArrayBuffer(iv), additionalData: toArrayBuffer(additionalData), tagLength: 128 },
     key,
-    plaintext,
+    toArrayBuffer(plaintext),
   );
   return { iv: toBase64(iv), ciphertext: toBase64(new Uint8Array(encrypted)) };
 }
@@ -111,9 +117,9 @@ async function decryptBytes(
   additionalData: Uint8Array,
 ): Promise<Uint8Array> {
   const plaintext = await webCrypto().subtle.decrypt(
-    { name: 'AES-GCM', iv: fromBase64(iv), additionalData, tagLength: 128 },
+    { name: 'AES-GCM', iv: toArrayBuffer(fromBase64(iv)), additionalData: toArrayBuffer(additionalData), tagLength: 128 },
     key,
-    fromBase64(ciphertext),
+    toArrayBuffer(fromBase64(ciphertext)),
   );
   return new Uint8Array(plaintext);
 }
@@ -121,7 +127,7 @@ async function decryptBytes(
 async function importDek(raw: Uint8Array): Promise<CryptoKey> {
   return webCrypto().subtle.importKey(
     'raw',
-    raw,
+    toArrayBuffer(raw),
     { name: 'AES-GCM' },
     false,
     ['encrypt', 'decrypt'],
