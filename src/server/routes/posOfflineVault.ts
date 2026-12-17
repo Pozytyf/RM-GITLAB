@@ -93,9 +93,9 @@ posOfflineVaultRouter.post('/', validateBody(beginSchema), async (req, res, next
       return;
     }
     const now = new Date().toISOString();
+    // Keep at most one incomplete upload per user; a retry replaces its abandoned staging data.
     await kx('pos_offline_vault_backups')
       .where({ restaurant_id: restaurantId, user_id: userId, status: 'UPLOADING' })
-      .where('created_at', '<', new Date(Date.now() - 24 * 60 * 60_000).toISOString())
       .del();
     await kx('pos_offline_vault_backups').insert({
       id: backupId,

@@ -279,12 +279,12 @@ export async function exportEncryptedPosOfflineVault(
   const db = await openDb();
   try {
     const tx = db.transaction([SNAPSHOTS, QUEUE], 'readonly');
-    const snapshotRow = await requestValue<EncryptedRow | undefined>(
-      tx.objectStore(SNAPSHOTS).get(`${scope}::${restaurantId}`),
-    );
-    const queueRows = await requestValue<EncryptedRow[]>(
-      tx.objectStore(QUEUE).index(QUEUE_INDEX).getAll(restaurantId),
-    );
+    const snapshotRequest = tx.objectStore(SNAPSHOTS).get(`${scope}::${restaurantId}`);
+    const queueRequest = tx.objectStore(QUEUE).index(QUEUE_INDEX).getAll(restaurantId);
+    const [snapshotRow, queueRows] = await Promise.all([
+      requestValue<EncryptedRow | undefined>(snapshotRequest),
+      requestValue<EncryptedRow[]>(queueRequest),
+    ]);
     const snapshots = snapshotRow ? [snapshotRow] : [];
     const queue = queueRows.filter(row => row.scope === scope && row.restaurantId === restaurantId);
     if (snapshots.length > 1 || queue.length > 5000) throw new Error('Le coffre dépasse les limites de sauvegarde.');
@@ -381,18 +381,19 @@ export async function importEncryptedPosOfflineVault(
 
   const db = await openDb();
   try {
-    const checkTx = db.transaction([SNAPSHOTS, QUEUE], 'readonly');
-    const existingSnapshot = await requestValue<EncryptedRow | undefined>(
-      checkTx.objectStore(SNAPSHOTS).get(expectedSnapshotId),
-    );
-    const existingQueue = await requestValue<EncryptedRow[]>(
-      checkTx.objectStore(QUEUE).index(QUEUE_INDEX).getAll(restaurantId),
-    );
-    if (existingSnapshot || existingQueue.some(row => row.scope === scope)) {
-      throw new Error('Ce profil contient déjà des données POS chiffrées. Synchronisez-les ou choisissez un profil local vide avant la restauration distante.');
-    }
     const tx = db.transaction([VAULTS, SNAPSHOTS, QUEUE], 'readwrite');
     const done = transactionDone(tx);
+    const snapshotRequest = tx.objectStore(SNAPSHOTS).get(expectedSnapshotId);
+    const queueRequest = tx.objectStore(QUEUE).index(QUEUE_INDEX).getAll(restaurantId);
+    const [existingSnapshot, existingQueue] = await Promise.all([
+      requestValue<EncryptedRow | undefined>(snapshotRequest),
+      requestValue<EncryptedRow[]>(queueRequest),
+    ]);
+    if (existingSnapshot || existingQueue.some(row => row.scope === scope)) {
+      tx.abort();
+      await done.catch(() => undefined);
+      throw new Error('Ce profil contient déjà des données POS chiffrées. Synchronisez-les ou choisissez un profil local vide avant la restauration distante.');
+    }
     if (bundle.snapshots.length) tx.objectStore(SNAPSHOTS).put(bundle.snapshots[0]);
     bundle.queue.forEach(row => tx.objectStore(QUEUE).put(row));
     tx.objectStore(VAULTS).put({ scope, envelopes, updatedAt: new Date().toISOString() } satisfies VaultRow);

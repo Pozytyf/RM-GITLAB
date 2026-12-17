@@ -72,7 +72,11 @@ test('POS encrypted backup API is chunked, idempotent, integrity checked and use
     headers.set('x-test-user', user);
     headers.set('x-test-restaurant', restaurant);
     if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-    return fetch(base + path, { ...init, headers });
+    const response = await fetch(base + path, { ...init, headers });
+    const raw = await response.text();
+    let data: unknown = {};
+    try { data = raw ? JSON.parse(raw) : {}; } catch { data = raw; }
+    return { status: response.status, data };
   };
 
   try {
@@ -100,7 +104,7 @@ test('POS encrypted backup API is chunked, idempotent, integrity checked and use
     assert.equal(completed.status, 200);
     const latest = await request('/latest');
     assert.equal(latest.status, 200);
-    const latestBody = await latest.json() as { backupId: string; chunks: Array<{ payload: string }> };
+    const latestBody = latest.data as { backupId: string; chunks: Array<{ payload: string }> };
     assert.equal(latestBody.backupId, backupId);
     assert.equal(latestBody.chunks[0].payload, payload);
 
@@ -119,8 +123,9 @@ test('POS encrypted backup API is chunked, idempotent, integrity checked and use
     assert.equal(rejected.status, 409);
     const stillLatest = await request('/latest');
     assert.equal(stillLatest.status, 200);
-    assert.equal((await stillLatest.json() as { backupId: string }).backupId, backupId);
+    assert.equal((stillLatest.data as { backupId: string }).backupId, backupId);
   } finally {
+    server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
     setKnexInstance(null);
     await kx.destroy();
