@@ -77,5 +77,5 @@ test('Docker production runtime is self-contained and starts the Node server', (
   assert.match(dockerfile, /FROM node:22-bookworm-slim/);
   assert.match(dockerfile, /npm run build/);
   assert.match(dockerfile, /USER node/);
-  assert.match(dockerfile, /npm", "run", "start/);
+  assert.match(dockerfile, /CMD \["node", "--import", "tsx", "server\.ts"\]/);
 });
