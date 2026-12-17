@@ -66,8 +66,13 @@ jobs:
             --env SUPERADMIN_BOOTSTRAP_SECRET="$SUPERADMIN_BOOTSTRAP_SECRET" \
             restomax:ci
           trap 'docker logs restomax-ci || true; docker rm -f restomax-ci || true' EXIT
-          curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-connrefused \
-            http://127.0.0.1:3000/api/health
+          if ! curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-connrefused --retry-all-errors \
+            http://127.0.0.1:3000/api/health; then
+            echo "Container state after failed health check:"
+            docker inspect --format='status={{.State.Status}} exit={{.State.ExitCode}} error={{.State.Error}}' restomax-ci || true
+            docker logs restomax-ci || true
+            exit 1
+          fi
           docker stop --time 15 restomax-ci
           test "$(docker inspect --format='{{.State.ExitCode}}' restomax-ci)" = "0"
           docker logs restomax-ci | grep -F 'Signal SIGTERM reçu'
