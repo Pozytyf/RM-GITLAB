@@ -42,7 +42,7 @@ function createMockIdbFactory(): { factory: IDBFactory; rows: Map<string, { keyP
           return { createIndex: () => undefined };
         },
         transaction(names: string | string[]) {
-          const tx: Record<string, unknown> = { oncomplete: null, onerror: null, onabort: null };
+          const tx: Record<string, unknown> = { oncomplete: null, onerror: null, onabort: null, abort() { queueMicrotask(() => (tx.onabort as (() => void) | null)?.()); } };
           return Object.assign(tx, {
             objectStore(name: string) {
               const store = stores.get(name)!;
@@ -165,6 +165,10 @@ test('POS IndexedDB vault encrypts snapshots and queue, and isolates user scopes
     const restoredQueue = await listOfflineQueue('restaurant-vault-test', scopeA);
     assert.equal(restoredSnapshot?.items[0].name, 'Plat confidentiel');
     assert.equal(restoredQueue[0].localId, 'vault-queue-a');
+    await assert.rejects(
+      importEncryptedPosOfflineVault(remoteBundle, scopeA, 'restaurant-vault-test', rotated),
+      /déjà des données POS chiffrées/,
+    );
   } finally {
     lockPosOfflineVault();
     if (previous) Object.defineProperty(globalThis, 'indexedDB', previous);

@@ -331,12 +331,13 @@ export async function assertNoLegacyPosOfflineDataForRemoteRestore(
     if (legacy.objectStoreNames.contains('queue')) {
       const tx = legacy.transaction('queue', 'readonly');
       const store = tx.objectStore('queue');
-      if (store.indexNames.contains(QUEUE_INDEX)) {
-        const rows = await requestValue<OfflineQueueEntry[]>(
-          store.index(QUEUE_INDEX).getAll(restaurantId),
-        );
-        hasQueue = rows.length > 0;
+      if (!store.indexNames.contains(QUEUE_INDEX)) {
+        throw new Error('Le format du cache POS historique est inconnu ; restauration distante bloquée pour préserver les données.');
       }
+      const rows = await requestValue<OfflineQueueEntry[]>(
+        store.index(QUEUE_INDEX).getAll(restaurantId),
+      );
+      hasQueue = rows.length > 0;
     }
     if (hasSnapshot || hasQueue) {
       throw new Error('Cet appareil contient encore un ancien cache POS local. Ouvrez d’abord le coffre local et synchronisez ses commandes avant de restaurer une sauvegarde distante.');

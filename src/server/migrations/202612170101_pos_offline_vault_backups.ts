@@ -36,6 +36,8 @@ export async function up(knex: Knex): Promise<void> {
     });
   }
 
+  await knex.raw("CREATE UNIQUE INDEX IF NOT EXISTS uq_pos_vault_one_ready_backup ON pos_offline_vault_backups (restaurant_id, user_id) WHERE status = 'READY'");
+
   if (getDbClientType(knex) === 'pg') {
     for (const tbl of ['pos_offline_vault_backups', 'pos_offline_vault_backup_chunks']) {
       await knex.raw(`ALTER TABLE "${tbl}" ENABLE ROW LEVEL SECURITY`);
@@ -62,6 +64,7 @@ export async function up(knex: Knex): Promise<void> {
 }
 
 export async function down(knex: Knex): Promise<void> {
+  await knex.raw('DROP INDEX IF EXISTS uq_pos_vault_one_ready_backup');
   await knex.schema.dropTableIfExists('pos_offline_vault_backup_chunks');
   await knex.schema.dropTableIfExists('pos_offline_vault_backups');
 }

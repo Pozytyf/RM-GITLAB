@@ -20,6 +20,7 @@ export function PosOfflineVaultGate({
   const [confirmation, setConfirmation] = useState('');
   const [recoveryCode, setRecoveryCode] = useState('');
   const [newPassphrase, setNewPassphrase] = useState('');
+  const [newPassphraseConfirmation, setNewPassphraseConfirmation] = useState('');
   const [recoveryToSave, setRecoveryToSave] = useState('');
   const [pendingEnvelopes, setPendingEnvelopes] = useState<PosOfflineKeyEnvelopes | null>(null);
   const [confirmedSaved, setConfirmedSaved] = useState(false);
@@ -59,6 +60,7 @@ export function PosOfflineVaultGate({
 
   const restoreRemote = async () => {
     if (newPassphrase.length < 12) throw new Error('Choisissez une nouvelle phrase secrète d’au moins 12 caractères.');
+    if (newPassphrase !== newPassphraseConfirmation) throw new Error('Les deux nouvelles phrases secrètes ne correspondent pas.');
     await restorePosOfflineVaultRemotely(scope, restaurantId, recoveryCode, newPassphrase);
     await finishUnlock();
   };
@@ -66,6 +68,8 @@ export function PosOfflineVaultGate({
   const recover = async () => {
     const envelopes = await getPosOfflineKeyEnvelopes(scope);
     if (!envelopes) throw new Error('Aucun coffre enregistré pour ce profil.');
+    if (newPassphrase.length < 12) throw new Error('Choisissez une nouvelle phrase secrète d’au moins 12 caractères.');
+    if (newPassphrase !== newPassphraseConfirmation) throw new Error('Les deux nouvelles phrases secrètes ne correspondent pas.');
     const rotated = await recoverPosOfflineVault(scope, recoveryCode, envelopes, newPassphrase);
     await savePosOfflineKeyEnvelopes(scope, rotated);
     await finishUnlock();
@@ -126,17 +130,21 @@ export function PosOfflineVaultGate({
           <input value={recoveryCode} onChange={e => setRecoveryCode(e.target.value)} autoComplete="off" className="w-full rounded-lg border border-[var(--rm-border)] bg-[var(--rm-surface-muted)] p-3 font-mono text-sm" />
           <label className="block text-xs font-semibold">Nouvelle phrase secrète (12 caractères minimum)</label>
           <input type="password" autoComplete="new-password" value={newPassphrase} onChange={e => setNewPassphrase(e.target.value)} className="w-full rounded-lg border border-[var(--rm-border)] bg-[var(--rm-surface-muted)] p-3 text-sm" />
-          <button type="button" disabled={busy || !recoveryCode || newPassphrase.length < 12} onClick={() => void run(recover)} className="w-full rounded-lg bg-[#FF8738] p-3 text-sm font-bold text-white disabled:opacity-50">{busy ? 'Récupération…' : 'Récupérer et déverrouiller'}</button>
+          <label className="block text-xs font-semibold">Confirmer la nouvelle phrase secrète</label>
+          <input type="password" autoComplete="new-password" value={newPassphraseConfirmation} onChange={e => setNewPassphraseConfirmation(e.target.value)} className="w-full rounded-lg border border-[var(--rm-border)] bg-[var(--rm-surface-muted)] p-3 text-sm" />
+          <button type="button" disabled={busy || !recoveryCode || newPassphrase.length < 12 || newPassphrase !== newPassphraseConfirmation} onClick={() => void run(recover)} className="w-full rounded-lg bg-[#FF8738] p-3 text-sm font-bold text-white disabled:opacity-50">{busy ? 'Récupération…' : 'Récupérer et déverrouiller'}</button>
           <button type="button" onClick={() => setMode('unlock')} className="w-full text-sm underline">Retour</button>
         </>}
 
         {mode === 'restore' && <>
-          <p className="text-sm">Connectez-vous avec le même compte utilisateur que sur l’ancien appareil. La sauvegarde téléchargée reste chiffrée ; votre code de secours permet de retrouver la clé et de définir une nouvelle phrase secrète sur cet appareil. La restauration refuse d’écraser un cache POS local existant : synchronisez-le d’abord.</p>
+          <p className="text-sm">Connectez-vous avec le même compte utilisateur que sur l’ancien appareil. La sauvegarde téléchargée reste chiffrée ; votre code de secours permet de retrouver la clé et de définir une nouvelle phrase secrète sur cet appareil. La restauration ne remplace jamais un cache POS local. Utilisez un profil navigateur neuf sur le nouvel appareil ; conservez et synchronisez tout cache existant.</p>
           <label className="block text-xs font-semibold">Code de secours enregistré sur l’ancien appareil</label>
           <input value={recoveryCode} onChange={e => setRecoveryCode(e.target.value)} autoComplete="off" className="w-full rounded-lg border border-[var(--rm-border)] bg-[var(--rm-surface-muted)] p-3 font-mono text-sm" />
           <label className="block text-xs font-semibold">Nouvelle phrase secrète (12 caractères minimum)</label>
           <input type="password" autoComplete="new-password" value={newPassphrase} onChange={e => setNewPassphrase(e.target.value)} className="w-full rounded-lg border border-[var(--rm-border)] bg-[var(--rm-surface-muted)] p-3 text-sm" />
-          <button type="button" disabled={busy || !recoveryCode || newPassphrase.length < 12} onClick={() => void run(restoreRemote)} className="w-full rounded-lg bg-[#FF8738] p-3 text-sm font-bold text-white disabled:opacity-50">{busy ? 'Téléchargement et restauration…' : 'Restaurer le coffre chiffré'}</button>
+          <label className="block text-xs font-semibold">Confirmer la nouvelle phrase secrète</label>
+          <input type="password" autoComplete="new-password" value={newPassphraseConfirmation} onChange={e => setNewPassphraseConfirmation(e.target.value)} className="w-full rounded-lg border border-[var(--rm-border)] bg-[var(--rm-surface-muted)] p-3 text-sm" />
+          <button type="button" disabled={busy || !recoveryCode || newPassphrase.length < 12 || newPassphrase !== newPassphraseConfirmation} onClick={() => void run(restoreRemote)} className="w-full rounded-lg bg-[#FF8738] p-3 text-sm font-bold text-white disabled:opacity-50">{busy ? 'Téléchargement et restauration…' : 'Restaurer le coffre chiffré'}</button>
           <button type="button" onClick={() => setMode('enroll')} className="w-full text-sm underline">Retour</button>
         </>}
 

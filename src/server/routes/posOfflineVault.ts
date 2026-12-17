@@ -188,17 +188,13 @@ posOfflineVaultRouter.post('/:backupId/complete', async (req, res, next) => {
     const completedAt = new Date().toISOString();
     await kx.transaction(async trx => {
       await trx('pos_offline_vault_backups')
+        .where({ restaurant_id: restaurantId, user_id: userId, status: 'READY' })
+        .whereNot('id', backupId)
+        .del();
+      const updated = await trx('pos_offline_vault_backups')
         .where({ id: backupId, restaurant_id: restaurantId, user_id: userId, status: 'UPLOADING' })
         .update({ status: 'READY', completed_at: completedAt });
-      const old = await trx('pos_offline_vault_backups')
-        .select('id')
-        .where({ restaurant_id: restaurantId, user_id: userId, status: 'READY' })
-        .whereNot('id', backupId);
-      if (old.length) {
-        await trx('pos_offline_vault_backups')
-          .whereIn('id', old.map(row => row.id))
-          .del();
-      }
+      if (updated !== 1) throw new Error('La session de sauvegarde a changé avant sa publication.');
     });
     res.json({ backupId, status: 'READY', completedAt });
   } catch (error) { next(error); }
