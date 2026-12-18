@@ -74,7 +74,7 @@ jobs:
             docker logs restomax-ci || true
             exit 1
           fi
-          docker stop --time 15 restomax-ci
+          docker stop --timeout 15 restomax-ci
           test "$(docker inspect --format='{{.State.ExitCode}}' restomax-ci)" = "0"
           docker logs restomax-ci | grep -F 'Signal SIGTERM reçu'
       - name: Dependency vulnerability audit
