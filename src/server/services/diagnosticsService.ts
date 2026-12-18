@@ -10,7 +10,9 @@ import { getDistributedObservabilitySnapshot } from './observabilityService.ts';
 import {
   isPaymentSimulationAllowed,
   normalizePaymentProvider,
+  requestPinnedGateway,
   resolvePaymentPlatformCredentials,
+  resolvePinnedGatewayAddress,
   validateGatewayApiUrl,
   validateGatewayApiUrlSyntax,
 } from './paymentGatewayService.ts';
@@ -74,20 +76,22 @@ function summarizeReport(
   return { ok, warn, error, total: allChecks.length, overallStatus };
 }
 
-async function probeHttpsGatewayReachability(
+export async function probeHttpsGatewayReachability(
   validatedUrl: URL,
   timeoutMs = 2500,
 ): Promise<{ reachable: boolean; httpStatus?: number; latencyMs: number; error?: string }> {
   const startedAt = Date.now();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const resp = await fetch(validatedUrl.toString(), {
+    const pinned = await resolvePinnedGatewayAddress(validatedUrl.hostname);
+    const resp = await requestPinnedGateway({
+      url: validatedUrl,
       method: 'HEAD',
-      redirect: 'error',
-      signal: controller.signal,
+      pinnedAddress: pinned.address,
+      pinnedFamily: pinned.family,
+      headers: {},
+      timeoutMs,
     });
-    // Any HTTP response (including 401/403/404/405) proves DNS + TLS + HTTPS endpoint reachability
+    // Any non-3xx HTTP response (including 401/403/404/405) proves DNS + TLS + HTTPS endpoint reachability
     return {
       reachable: true,
       httpStatus: resp.status,
@@ -99,8 +103,6 @@ async function probeHttpsGatewayReachability(
       latencyMs: Math.max(1, Date.now() - startedAt),
       error: err instanceof Error ? err.message : 'Échec de connexion HTTPS vers la passerelle.',
     };
-  } finally {
-    clearTimeout(timer);
   }
 }
 

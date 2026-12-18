@@ -10,7 +10,7 @@ import {
 
 /**
  * Ordre topologique strict parent -> enfant pour garantir le respect des clés étrangères
- * lors de la migration SQLite -> PostgreSQL / Supabase.
+ * lors de la migration SQLite -> PostgreSQL.
  */
 export const MIGRATION_TABLE_ORDER: ReadonlyArray<{
   table: string;
@@ -42,6 +42,7 @@ export const MIGRATION_TABLE_ORDER: ReadonlyArray<{
   { table: 'table_calls', conflictColumn: 'id' },
   { table: 'cash_register_sessions', conflictColumn: 'id' },
   { table: 'stocks', conflictColumn: 'id' },
+  { table: 'stock_raw_categories', conflictColumn: 'id' },
   { table: 'menu_item_recipes', conflictColumn: 'id' },
   { table: 'stock_control_sessions', conflictColumn: 'id' },
   { table: 'stock_control_session_lines', conflictColumn: 'id' },
@@ -238,11 +239,10 @@ export async function runSqliteToPgMigration(
   }
   const pgUrl =
     options.targetPostgresUrl?.trim() ||
-    process.env.SUPABASE_DB_URL?.trim() ||
     process.env.DATABASE_URL?.trim();
   if (!pgUrl && !options.targetSqlitePath) {
     throw new Error(
-      'Cible PostgreSQL manquante : passez --target-url <postgres_url> ou définissez SUPABASE_DB_URL / DATABASE_URL.',
+      'Cible PostgreSQL manquante : passez --target-url <postgres_url> ou définissez DATABASE_URL.',
     );
   }
 

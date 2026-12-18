@@ -82,7 +82,6 @@ export function resolveEmailQueueListKey(): string {
 
 export function isRedisClusterEnabled(): boolean {
   if (testAdapter) return true;
-  if (Boolean(process.env.VERCEL)) return false;
   if (process.env.ENABLE_REDIS_PUBSUB === 'false') return false;
   return Boolean(resolveRedisUrl());
 }

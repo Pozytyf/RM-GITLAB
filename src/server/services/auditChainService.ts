@@ -10,8 +10,7 @@ let cachedDevAuditHmacSecret: string | null = null;
 export function getAuditHmacSecret(): string {
   const explicit =
     process.env.AUDIT_HMAC_SECRET?.trim() || process.env.JWT_SECRET?.trim();
-  const isProdRuntime =
-    process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
+  const isProdRuntime = process.env.NODE_ENV === 'production';
   const allowEphemeral = process.env.ALLOW_EPHEMERAL_JWT_SECRET === 'true';
 
   if (explicit && explicit.length > 0) {

@@ -176,9 +176,6 @@ export async function up(knex: Knex): Promise<void> {
           OR (app_current_tenant_id() IS NOT NULL AND restaurant_id = app_current_tenant_id())
         )
       `);
-      await knex.raw(
-        `DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'restomax_runtime') THEN GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "${tbl}" TO restomax_runtime; END IF; END $$`,
-      );
     }
 
     const nullableTenantTables = ['audit_chain_heads', 'email_retry_queue'];
@@ -199,37 +196,14 @@ export async function up(knex: Knex): Promise<void> {
           OR (app_current_tenant_id() IS NOT NULL AND restaurant_id = app_current_tenant_id())
         )
       `);
-      await knex.raw(
-        `DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'restomax_runtime') THEN GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "${tbl}" TO restomax_runtime; END IF; END $$`,
-      );
     }
 
-    await knex.raw('REVOKE ALL PRIVILEGES ON TABLE "cron_job_runs" FROM PUBLIC');
-    await knex.raw(`
-      DO $$
-      BEGIN
-        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
-          EXECUTE 'REVOKE ALL PRIVILEGES ON TABLE "cron_job_runs" FROM anon';
-        END IF;
-        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
-          EXECUTE 'REVOKE ALL PRIVILEGES ON TABLE "cron_job_runs" FROM authenticated';
-        END IF;
-      END
-      $$;
-    `);
     await knex.raw('ALTER TABLE "cron_job_runs" ENABLE ROW LEVEL SECURITY');
     await knex.raw('ALTER TABLE "cron_job_runs" FORCE ROW LEVEL SECURITY');
-    await knex.raw('DROP POLICY IF EXISTS internal_runtime_access ON "cron_job_runs"');
-    await knex.raw(`
-      DO $$
-      BEGIN
-        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'restomax_runtime') THEN
-          EXECUTE 'CREATE POLICY internal_runtime_access ON "cron_job_runs" FOR ALL TO restomax_runtime USING (true) WITH CHECK (true)';
-          EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "cron_job_runs" TO restomax_runtime';
-        END IF;
-      END
-      $$;
-    `);
+    await knex.raw('DROP POLICY IF EXISTS internal_table_access ON "cron_job_runs"');
+    await knex.raw(
+      'CREATE POLICY internal_table_access ON "cron_job_runs" FOR ALL USING (true) WITH CHECK (true)',
+    );
   }
 }
 

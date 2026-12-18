@@ -37,13 +37,6 @@ export async function up(knex: Knex): Promise<void> {
         OR (app_current_tenant_id() IS NOT NULL AND restaurant_id = app_current_tenant_id())
       )
     `);
-    const runtimeRole = await knex('pg_roles')
-      .select('rolname')
-      .where({ rolname: 'restomax_runtime' })
-      .first();
-    if (runtimeRole) {
-      await knex.raw('GRANT SELECT, INSERT, UPDATE, DELETE ON qr_order_additions TO restomax_runtime');
-    }
   }
 }
 

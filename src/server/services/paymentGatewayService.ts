@@ -383,7 +383,7 @@ export async function resolvePinnedGatewayAddress(
 
 export async function requestPinnedGateway(params: {
   url: URL;
-  method: 'GET' | 'POST';
+  method: 'GET' | 'POST' | 'HEAD';
   pinnedAddress: string;
   pinnedFamily: 4 | 6;
   headers: Record<string, string>;

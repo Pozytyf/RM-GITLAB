@@ -58,6 +58,7 @@ import {
   subscriptionCheckoutSchema,
   subscriptionVerifySchema,
   transferKitchenStockSchema,
+  createRawStockCategorySchema,
   openStockControlSessionSchema,
   importToStockControlSessionSchema,
   closeStockControlSessionSchema,
@@ -361,6 +362,22 @@ restaurantRouter.post(
   requirePermission('stocks:write'),
   validateBody(transferKitchenStockSchema),
   restaurantController.transferKitchenStock,
+);
+restaurantRouter.get(
+  '/stocks/raw-categories',
+  requirePermission('stocks:read'),
+  restaurantController.listRawStockCategories,
+);
+restaurantRouter.post(
+  '/stocks/raw-categories',
+  requirePermission('stocks:write'),
+  validateBody(createRawStockCategorySchema),
+  restaurantController.createRawStockCategory,
+);
+restaurantRouter.delete(
+  '/stocks/raw-categories/:id',
+  requirePermission('stocks:write'),
+  restaurantController.deleteRawStockCategory,
 );
 restaurantRouter.get(
   '/stock-control-sessions',

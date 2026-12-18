@@ -1,9 +1,9 @@
 import type { Knex } from 'knex';
 
 /**
- * Migration Knex complète (PostgreSQL / Supabase & SQLite) :
+ * Migration Knex complète (PostgreSQL & SQLite) :
  * crée les tables métier restantes si absentes afin de pouvoir initialiser
- * une base Supabase PostgreSQL vierge via `npm run migrate:latest`.
+ * une base PostgreSQL vierge via `npm run migrate:latest`.
  */
 export async function up(knex: Knex): Promise<void> {
   if (!(await knex.schema.hasTable('platform_settings'))) {

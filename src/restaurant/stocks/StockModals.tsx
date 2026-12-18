@@ -2,13 +2,19 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import { StockUnitField } from './StockUnitField';
+import { RawCategorySelector } from './RawCategorySelector';
 import { areStockUnitsCompatible } from '../../shared/stockUnits';
 import {
   parseDecimalInput,
   parseIntInput,
   preventDecimalKeyDown,
 } from '../../utils/format';
-import type { KitchenStockType, StockItem, StockSection } from '../../types';
+import type {
+  KitchenStockType,
+  StockItem,
+  StockRawCategory,
+  StockSection,
+} from '../../types';
 
 export interface EditStockFormState {
   name: string;
@@ -19,6 +25,7 @@ export interface EditStockFormState {
   supplierName: string;
   manualTracking: boolean;
   kitchenStockType: KitchenStockType | null;
+  rawCategory: string;
 }
 
 export interface KitchenTransferFormState {
@@ -28,6 +35,10 @@ export interface KitchenTransferFormState {
   unit: string;
   reason: string;
   createControlledIfMissing: boolean;
+  createRawIfMissing: boolean;
+  rawCategory: string;
+  rawCategoryFilter: string;
+  newRawStockName: string;
 }
 
 interface StockModalsProps {
@@ -70,7 +81,10 @@ interface StockModalsProps {
   transferTarget: StockItem | null;
   transferForm: KitchenTransferFormState;
   setTransferForm: React.Dispatch<React.SetStateAction<KitchenTransferFormState>>;
+  onChangeTransferTarget?: (stock: StockItem) => void;
   kitchenComponentStocks: StockItem[];
+  rawCategories: StockRawCategory[];
+  onCreateRawCategory: (name: string) => Promise<string | null>;
   savingTransfer: boolean;
   onCloseTransfer: () => void;
   onTransfer: (e: React.FormEvent) => void;
@@ -96,12 +110,34 @@ export function StockModals({
   transferTarget,
   transferForm,
   setTransferForm,
+  onChangeTransferTarget,
   kitchenComponentStocks,
+  rawCategories,
+  onCreateRawCategory,
   savingTransfer,
   onCloseTransfer,
   onTransfer,
 }: StockModalsProps) {
   const { t } = useTranslation();
+
+  const eligibleSourceStocks = transferTarget
+    ? kitchenComponentStocks.filter((s) => {
+        if ((s.stockSection || 'KITCHEN') !== 'KITCHEN') return false;
+        if (s.manualTracking) return false;
+        if (transferForm.direction === 'RAW_TO_CONTROLLED') {
+          if (s.kitchenStockType !== 'RAW_BULK') return false;
+          if (
+            transferForm.rawCategoryFilter &&
+            transferForm.rawCategoryFilter !== 'ALL' &&
+            (s.rawCategory || '') !== transferForm.rawCategoryFilter
+          ) {
+            return false;
+          }
+          return true;
+        }
+        return s.kitchenStockType !== 'RAW_BULK';
+      })
+    : [];
 
   const compatibleTransferCandidates = transferTarget
     ? kitchenComponentStocks.filter((candidate) => {
@@ -114,10 +150,16 @@ export function StockModals({
             areStockUnitsCompatible(transferTarget.unit, candidate.unit)
           );
         }
-        return (
-          candidate.kitchenStockType === 'RAW_BULK' &&
-          areStockUnitsCompatible(transferTarget.unit, candidate.unit)
-        );
+        if (candidate.kitchenStockType !== 'RAW_BULK') return false;
+        if (!areStockUnitsCompatible(transferTarget.unit, candidate.unit)) return false;
+        if (
+          transferForm.rawCategoryFilter &&
+          transferForm.rawCategoryFilter !== 'ALL' &&
+          (candidate.rawCategory || '') !== transferForm.rawCategoryFilter
+        ) {
+          return false;
+        }
+        return true;
       })
     : [];
 
@@ -340,6 +382,21 @@ export function StockModals({
                     Ingrédient de préparation cuisine (suivi manuel)
                   </option>
                 </select>
+                {editStockForm.kitchenStockType === 'RAW_BULK' &&
+                  !editStockForm.manualTracking && (
+                    <div className="pt-2">
+                      <RawCategorySelector
+                        value={editStockForm.rawCategory}
+                        onChange={(rawCategory) =>
+                          setEditStockForm({ ...editStockForm, rawCategory })
+                        }
+                        rawCategories={rawCategories}
+                        onCreateCategory={onCreateRawCategory}
+                        testIdPrefix="edit-raw-category"
+                        compact
+                      />
+                    </div>
+                  )}
               </div>
             )}
             <div className="flex gap-3 pt-2">
@@ -564,14 +621,17 @@ export function StockModals({
         </div>
       )}
       {transferTarget && (
-        <div className="fixed inset-0 z-50 bg-[#0B1220]/70 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[#0B1220]/70 flex items-center justify-center p-4 overflow-y-auto">
           <form
             onSubmit={onTransfer}
             data-testid="kitchen-transfer-modal"
-            className="bg-[var(--rm-surface)] rounded-2xl border border-[var(--rm-border)] max-w-md w-full p-6 space-y-4"
+            className="bg-[var(--rm-surface)] rounded-2xl border border-[var(--rm-border)] max-w-lg w-full p-6 space-y-4 my-4"
           >
             <div className="flex items-center justify-between gap-3">
               <div>
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-[#14B8A6]">
+                  Fiche de transfert cuisine
+                </span>
                 <h3 className="text-base font-bold text-[var(--rm-ink)]">
                   {transferForm.direction === 'RAW_TO_CONTROLLED'
                     ? 'Affecter au stock contrôlé (repas du jour)'
@@ -579,6 +639,9 @@ export function StockModals({
                 </h3>
                 <p className="text-xs text-[var(--rm-ink-muted)] mt-0.5 tabular-nums">
                   {transferTarget.name} · Disponible : {transferTarget.quantity} {transferTarget.unit}
+                  {transferTarget.kitchenStockType === 'RAW_BULK' && transferTarget.rawCategory
+                    ? ` · ${transferTarget.rawCategory}`
+                    : ''}
                 </p>
               </div>
               <button
@@ -597,26 +660,153 @@ export function StockModals({
               <select
                 data-testid="transfer-direction-select"
                 value={transferForm.direction}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const nextDir = e.target.value as 'RAW_TO_CONTROLLED' | 'CONTROLLED_TO_RAW';
+                  if (onChangeTransferTarget) {
+                    const candidate = kitchenComponentStocks.find((s) =>
+                      nextDir === 'RAW_TO_CONTROLLED'
+                        ? (s.stockSection || 'KITCHEN') === 'KITCHEN' &&
+                          s.kitchenStockType === 'RAW_BULK'
+                        : (s.stockSection || 'KITCHEN') === 'KITCHEN' &&
+                          !s.manualTracking &&
+                          s.kitchenStockType !== 'RAW_BULK',
+                    );
+                    if (candidate && candidate.id !== transferTarget.id) {
+                      onChangeTransferTarget(candidate);
+                      return;
+                    }
+                  }
                   setTransferForm({
                     ...transferForm,
-                    direction: e.target.value as 'RAW_TO_CONTROLLED' | 'CONTROLLED_TO_RAW',
+                    direction: nextDir,
                     targetStockId: '',
-                    createControlledIfMissing: e.target.value === 'RAW_TO_CONTROLLED',
-                  })
-                }
+                    createControlledIfMissing: nextDir === 'RAW_TO_CONTROLLED',
+                    createRawIfMissing: false,
+                  });
+                }}
                 className="w-full px-3 py-2 rounded-lg border border-[var(--rm-border-input)] bg-[var(--rm-surface)] text-[var(--rm-ink)] text-xs"
               >
-                {transferTarget.kitchenStockType === 'RAW_BULK' ? (
-                  <option value="RAW_TO_CONTROLLED">
-                    Stock brut → Stock contrôlé cuisine (confection du jour)
-                  </option>
-                ) : (
-                  <option value="CONTROLLED_TO_RAW">
-                    Stock contrôlé → Remise dans le stock brut cuisine
-                  </option>
-                )}
+                <option value="RAW_TO_CONTROLLED">
+                  Stock brut → Stock contrôlé cuisine (confection du jour)
+                </option>
+                <option value="CONTROLLED_TO_RAW">
+                  Stock contrôlé → Remise dans le stock brut cuisine
+                </option>
               </select>
+            </div>
+
+            <div className="rounded-xl border border-[var(--rm-border-subtle)] bg-[var(--rm-surface-muted)] p-3 space-y-2.5">
+              {transferForm.direction === 'RAW_TO_CONTROLLED' ? (
+                <>
+                  <RawCategorySelector
+                    label="Catégorie de stock brut (créer ou classer)"
+                    emptyOptionLabel="Aucune catégorie / Non classé"
+                    value={transferForm.rawCategory}
+                    onChange={(rawCategory) =>
+                      setTransferForm({
+                        ...transferForm,
+                        rawCategory,
+                      })
+                    }
+                    rawCategories={rawCategories}
+                    onCreateCategory={onCreateRawCategory}
+                    testIdPrefix="transfer-raw-category"
+                    compact
+                  />
+                  {onChangeTransferTarget && eligibleSourceStocks.length > 1 && (
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[var(--rm-ink-muted)] mb-1">
+                        Article du stock brut source
+                      </label>
+                      <select
+                        data-testid="transfer-source-select"
+                        value={transferTarget.id}
+                        onChange={(e) => {
+                          const next = kitchenComponentStocks.find(
+                            (s) => s.id === e.target.value,
+                          );
+                          if (next) onChangeTransferTarget(next);
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--rm-border-input)] bg-[var(--rm-surface)] text-[var(--rm-ink)] text-xs"
+                      >
+                        {eligibleSourceStocks.map((src) => (
+                          <option key={src.id} value={src.id}>
+                            {src.rawCategory ? `[${src.rawCategory}] ` : ''}
+                            {src.name} ({src.quantity} {src.unit})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  {onChangeTransferTarget && eligibleSourceStocks.length > 1 && (
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[var(--rm-ink-muted)] mb-1">
+                        Article du stock contrôlé à remettre
+                      </label>
+                      <select
+                        data-testid="transfer-source-select"
+                        value={transferTarget.id}
+                        onChange={(e) => {
+                          const next = kitchenComponentStocks.find(
+                            (s) => s.id === e.target.value,
+                          );
+                          if (next) onChangeTransferTarget(next);
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--rm-border-input)] bg-[var(--rm-surface)] text-[var(--rm-ink)] text-xs"
+                      >
+                        {eligibleSourceStocks.map((src) => (
+                          <option key={src.id} value={src.id}>
+                            {src.name} ({src.quantity} {src.unit})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <RawCategorySelector
+                    label="Catégorie de stock brut (destination / création)"
+                    emptyOptionLabel="Toutes / Non classé"
+                    allowAllOption
+                    allOptionValue="ALL"
+                    allOptionLabel="Toutes les catégories de stock brut"
+                    value={
+                      transferForm.createRawIfMissing
+                        ? transferForm.rawCategory
+                        : transferForm.rawCategoryFilter
+                    }
+                    onChange={(cat) => {
+                      if (transferForm.createRawIfMissing) {
+                        setTransferForm({
+                          ...transferForm,
+                          rawCategory: cat === 'ALL' ? '' : cat,
+                        });
+                      } else {
+                        setTransferForm({
+                          ...transferForm,
+                          rawCategoryFilter: cat || 'ALL',
+                          rawCategory: cat === 'ALL' ? '' : cat,
+                        });
+                      }
+                    }}
+                    rawCategories={rawCategories}
+                    onCreateCategory={async (name) => {
+                      const created = await onCreateRawCategory(name);
+                      if (created) {
+                        setTransferForm((prev) => ({
+                          ...prev,
+                          rawCategory: created,
+                          rawCategoryFilter: prev.createRawIfMissing ? 'ALL' : created,
+                        }));
+                      }
+                      return created;
+                    }}
+                    testIdPrefix="transfer-raw-category"
+                    compact
+                  />
+                </>
+              )}
             </div>
 
             <div>
@@ -627,14 +817,39 @@ export function StockModals({
               </label>
               <select
                 data-testid="transfer-target-select"
-                value={transferForm.targetStockId}
-                onChange={(e) =>
+                value={
+                  transferForm.direction === 'CONTROLLED_TO_RAW' && transferForm.createRawIfMissing
+                    ? '__CREATE_NEW__'
+                    : transferForm.targetStockId
+                }
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (transferForm.direction === 'CONTROLLED_TO_RAW' && val === '__CREATE_NEW__') {
+                    const baseName = transferTarget.name
+                      .replace(/\s*\((Contrôlé|Cuisine du jour)\)\s*$/i, '')
+                      .trim();
+                    setTransferForm({
+                      ...transferForm,
+                      targetStockId: '',
+                      createRawIfMissing: true,
+                      rawCategory:
+                        transferForm.rawCategory ||
+                        (transferForm.rawCategoryFilter !== 'ALL'
+                          ? transferForm.rawCategoryFilter
+                          : ''),
+                      newRawStockName:
+                        transferForm.newRawStockName || `${baseName || transferTarget.name} (Stock brut)`,
+                    });
+                    return;
+                  }
                   setTransferForm({
                     ...transferForm,
-                    targetStockId: e.target.value,
-                    createControlledIfMissing: !e.target.value,
-                  })
-                }
+                    targetStockId: val,
+                    createControlledIfMissing:
+                      transferForm.direction === 'RAW_TO_CONTROLLED' && !val,
+                    createRawIfMissing: false,
+                  });
+                }}
                 className="w-full px-3 py-2 rounded-lg border border-[var(--rm-border-input)] bg-[var(--rm-surface)] text-[var(--rm-ink)] text-xs"
               >
                 {transferForm.direction === 'RAW_TO_CONTROLLED' ? (
@@ -642,19 +857,48 @@ export function StockModals({
                     Créer / utiliser automatiquement le stock contrôlé lié ({transferTarget.name} · Contrôlé)
                   </option>
                 ) : (
-                  <option value="">
-                    {transferTarget.sourceStockName
-                      ? `Stock brut d’origine (${transferTarget.sourceStockName})`
-                      : 'Sélectionnez un stock brut compatible'}
-                  </option>
+                  <>
+                    <option value="">
+                      {transferTarget.sourceStockName
+                        ? `Stock brut d’origine (${transferTarget.sourceStockName})`
+                        : 'Sélectionnez un stock brut compatible'}
+                    </option>
+                    <option value="__CREATE_NEW__">
+                      + Créer un nouveau stock brut dans la catégorie sélectionnée
+                    </option>
+                  </>
                 )}
                 {compatibleTransferCandidates.map((cand) => (
                   <option key={cand.id} value={cand.id}>
+                    {cand.rawCategory ? `[${cand.rawCategory}] ` : ''}
                     {cand.name} ({cand.quantity} {cand.unit})
                   </option>
                 ))}
               </select>
             </div>
+
+            {transferForm.direction === 'CONTROLLED_TO_RAW' &&
+              transferForm.createRawIfMissing && (
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--rm-ink)] mb-1">
+                    Nom du nouveau stock brut *
+                  </label>
+                  <input
+                    required
+                    type="text"
+                    data-testid="transfer-new-raw-name-input"
+                    value={transferForm.newRawStockName}
+                    onChange={(e) =>
+                      setTransferForm({
+                        ...transferForm,
+                        newRawStockName: e.target.value,
+                      })
+                    }
+                    placeholder="Ex: Poulets entiers (Réserve)"
+                    className="w-full px-3 py-2 rounded-lg border border-[var(--rm-border-input)] bg-[var(--rm-surface)] text-[var(--rm-ink)] text-sm"
+                  />
+                </div>
+              )}
 
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -667,11 +911,12 @@ export function StockModals({
                   type="number"
                   min={0.01}
                   step="any"
+                  inputMode="decimal"
                   value={transferForm.quantity}
                   onChange={(e) =>
                     setTransferForm({
                       ...transferForm,
-                      quantity: Math.max(0, Number(e.target.value) || 0),
+                      quantity: parseDecimalInput(e.target.value, 0, 0),
                     })
                   }
                   className="w-full px-3 py-2 rounded-lg border border-[var(--rm-border-input)] bg-[var(--rm-surface)] text-[var(--rm-ink)] text-sm tabular-nums"

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
+  ArrowLeftRight,
   ArrowUp,
   Bell,
   Pencil,
@@ -13,11 +14,13 @@ import {
 import { useTranslation } from 'react-i18next';
 import { apiFetch } from '../../services/api';
 import { formatFcfa, parseDecimalInput } from '../../utils/format';
+import { DEFAULT_RAW_BULK_CATEGORIES } from '../../shared/stockCategories';
 import { useToast } from '../../components/Toast';
 import type {
   MenuItem,
   PurchaseOrder,
   StockItem,
+  StockRawCategory,
   StockSection,
   StockValuationSummary,
 } from '../../types';
@@ -219,20 +222,22 @@ export function CommercialStocksView({
       {addFormSlot}
 
       <div className="overflow-x-auto rounded-xl border border-[var(--rm-border)] bg-[var(--rm-surface)]">
-        <table className="w-full text-left text-sm">
-          <thead className="bg-[var(--rm-surface-muted)] text-xs text-[var(--rm-ink-muted)]">
+        <table className="w-full text-left text-xs">
+          <thead className="bg-[var(--rm-surface-muted)] text-[11px] text-[var(--rm-ink-muted)] border-b border-[var(--rm-border-subtle)]">
             <tr>
-              <th className="px-4 py-3 font-semibold">Plat / Boisson</th>
-              <th className="px-4 py-3 font-semibold text-right">En stock</th>
-              <th className="px-4 py-3 font-semibold text-right">Seuil</th>
+              <th className="px-2.5 py-2 font-semibold">Plat / Boisson</th>
+              <th className="px-2.5 py-2 font-semibold text-right whitespace-nowrap">En stock</th>
+              <th className="px-2.5 py-2 font-semibold text-right whitespace-nowrap">Seuil</th>
               {actions.canWriteStocks && (
                 <>
-                  <th className="px-4 py-3 font-semibold text-right">Coût unitaire</th>
-                  <th className="px-4 py-3 font-semibold text-right">Valeur</th>
+                  <th className="px-2.5 py-2 font-semibold text-right whitespace-nowrap">Coût unit.</th>
+                  <th className="px-2.5 py-2 font-semibold text-right whitespace-nowrap">Valeur</th>
                 </>
               )}
-              <th className="px-4 py-3 font-semibold">État</th>
-              <th className="px-4 py-3 font-semibold text-right">Actions</th>
+              <th className="px-2.5 py-2 font-semibold whitespace-nowrap">État</th>
+              <th className="sticky right-0 z-10 bg-[var(--rm-surface-muted)] border-l border-[var(--rm-border-subtle)] px-2.5 py-2 font-semibold text-right whitespace-nowrap">
+                Actions
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[var(--rm-border-subtle)]">
@@ -244,46 +249,48 @@ export function CommercialStocksView({
               return (
                 <tr
                   key={item.id}
-                  className="hover:bg-[var(--rm-surface-hover)] transition-colors"
+                  className="group hover:bg-[var(--rm-surface-hover)] transition-colors"
                 >
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-2">
+                  <td className="px-2.5 py-1.5 max-w-[260px]">
+                    <div className="flex items-center gap-1.5">
                       {low && <AlertTriangle className="w-3.5 h-3.5 text-[#E05252] shrink-0" />}
-                      <span className="font-semibold text-[var(--rm-ink)]">{item.name}</span>
+                      <span className="font-semibold text-[var(--rm-ink)] truncate">
+                        {item.name}
+                      </span>
                     </div>
-                    <p className="text-xs text-[var(--rm-ink-muted)]">
+                    <p className="text-[11px] text-[var(--rm-ink-muted)] truncate">
                       {item.categoryName || 'Catalogue'} ·{' '}
-                      {item.station === 'BAR' ? 'Boisson / Bar' : 'Plat préparé / Cuisine'}
+                      {item.station === 'BAR' ? 'Boisson / Bar' : 'Plat / Cuisine'}
                     </p>
                   </td>
                   <td
-                    className={`px-4 py-3 text-right font-bold tabular-nums ${
+                    className={`px-2.5 py-1.5 text-right font-bold tabular-nums whitespace-nowrap ${
                       low ? 'text-[#E05252]' : 'text-[var(--rm-ink)]'
                     }`}
                   >
                     {qty}
                   </td>
-                  <td className="px-4 py-3 text-right text-xs text-[var(--rm-ink-muted)] tabular-nums">
+                  <td className="px-2.5 py-1.5 text-right text-[var(--rm-ink-muted)] tabular-nums whitespace-nowrap">
                     {threshold}
                   </td>
                   {actions.canWriteStocks && (
                     <>
-                      <td className="px-4 py-3 text-right text-xs text-[var(--rm-ink-muted)] tabular-nums">
+                      <td className="px-2.5 py-1.5 text-right text-[var(--rm-ink-muted)] tabular-nums whitespace-nowrap">
                         {formatFcfa(unitCost)}
                       </td>
-                      <td className="px-4 py-3 text-right font-semibold text-[var(--rm-ink)] tabular-nums">
+                      <td className="px-2.5 py-1.5 text-right font-semibold text-[var(--rm-ink)] tabular-nums whitespace-nowrap">
                         {formatFcfa(Math.round(Math.max(0, qty) * unitCost))}
                       </td>
                     </>
                   )}
-                  <td className="px-4 py-3">
+                  <td className="px-2.5 py-1.5 whitespace-nowrap">
                     <StatusText
                       quantity={qty}
                       minThreshold={threshold}
                       available={Boolean(item.available)}
                     />
                   </td>
-                  <td className="px-4 py-3 text-right whitespace-nowrap">
+                  <td className="sticky right-0 z-10 bg-[var(--rm-surface)] group-hover:bg-[var(--rm-surface-hover)] border-l border-[var(--rm-border-subtle)] px-2.5 py-1.5 text-right whitespace-nowrap transition-colors">
                     {actions.canWriteStocks && (
                       <button
                         type="button"
@@ -293,7 +300,7 @@ export function CommercialStocksView({
                           setAdjustQty(1);
                           setAdjustReason('Réapprovisionnement');
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--rm-border)] px-2.5 py-1 text-xs font-semibold text-[#FF8738] hover:border-[#FF8738] cursor-pointer whitespace-nowrap"
+                        className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--rm-border)] px-2 text-[11px] font-semibold text-[#FF8738] hover:border-[#FF8738] cursor-pointer whitespace-nowrap"
                       >
                         <SlidersHorizontal className="w-3 h-3" />
                         <span>Ajuster</span>
@@ -309,50 +316,73 @@ export function CommercialStocksView({
               return (
                 <tr
                   key={st.id}
-                  className="hover:bg-[var(--rm-surface-hover)] transition-colors"
+                  className="group hover:bg-[var(--rm-surface-hover)] transition-colors"
                 >
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-2">
+                  <td className="px-2.5 py-1.5 max-w-[260px]">
+                    <div className="flex items-center gap-1.5">
                       {low && <AlertTriangle className="w-3.5 h-3.5 text-[#E05252] shrink-0" />}
-                      <span className="font-semibold text-[var(--rm-ink)]">{st.name}</span>
+                      {actions.canWriteStocks ? (
+                        <button
+                          type="button"
+                          onClick={() => actions.onOpenEdit(st)}
+                          className="font-semibold text-[var(--rm-ink)] hover:text-[#FF8738] hover:underline truncate text-left cursor-pointer"
+                          title={`Modifier ${st.name}`}
+                        >
+                          {st.name}
+                        </button>
+                      ) : (
+                        <span className="font-semibold text-[var(--rm-ink)] truncate">
+                          {st.name}
+                        </span>
+                      )}
                     </div>
-                    <p className="text-xs text-[var(--rm-ink-muted)]">
+                    <p className="text-[11px] text-[var(--rm-ink-muted)] truncate">
                       Produit commercialisable ·{' '}
                       {st.stockSection === 'BEVERAGE' ? 'Boisson / Bar' : 'Cuisine'}
                     </p>
                   </td>
                   <td
-                    className={`px-4 py-3 text-right font-bold tabular-nums ${
+                    className={`px-2.5 py-1.5 text-right font-bold tabular-nums whitespace-nowrap ${
                       low ? 'text-[#E05252]' : 'text-[var(--rm-ink)]'
                     }`}
                   >
                     {st.quantity} {st.unit}
                   </td>
-                  <td className="px-4 py-3 text-right text-xs text-[var(--rm-ink-muted)] tabular-nums">
+                  <td className="px-2.5 py-1.5 text-right text-[var(--rm-ink-muted)] tabular-nums whitespace-nowrap">
                     {st.minThreshold} {st.unit}
                   </td>
                   {actions.canWriteStocks && (
                     <>
-                      <td className="px-4 py-3 text-right text-xs text-[var(--rm-ink-muted)] tabular-nums">
+                      <td className="px-2.5 py-1.5 text-right text-[var(--rm-ink-muted)] tabular-nums whitespace-nowrap">
                         {formatFcfa(st.unitCostXof)}
                       </td>
-                      <td className="px-4 py-3 text-right font-semibold text-[var(--rm-ink)] tabular-nums">
+                      <td className="px-2.5 py-1.5 text-right font-semibold text-[var(--rm-ink)] tabular-nums whitespace-nowrap">
                         {formatFcfa(
                           Math.round(Math.max(0, st.quantity) * Math.max(0, st.unitCostXof)),
                         )}
                       </td>
                     </>
                   )}
-                  <td className="px-4 py-3">
+                  <td className="px-2.5 py-1.5 whitespace-nowrap">
                     <StatusText quantity={st.quantity} minThreshold={st.minThreshold} />
                   </td>
-                  <td className="px-4 py-3 text-right whitespace-nowrap">
+                  <td className="sticky right-0 z-10 bg-[var(--rm-surface)] group-hover:bg-[var(--rm-surface-hover)] border-l border-[var(--rm-border-subtle)] px-2.5 py-1.5 text-right whitespace-nowrap transition-colors">
                     {actions.canWriteStocks && (
-                      <span className="inline-flex items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          data-testid={`edit-stock-${st.id}`}
+                          onClick={() => actions.onOpenEdit(st)}
+                          aria-label={`Modifier ${st.name}`}
+                          className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--rm-border)] px-2 text-[11px] font-semibold text-[var(--rm-ink)] hover:border-[#FF8738] hover:text-[#FF8738] cursor-pointer whitespace-nowrap"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>Modif.</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => actions.onOpenMove(st, 'INVENTORY')}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--rm-border)] px-2.5 py-1 text-xs font-semibold text-[#FF8738] hover:border-[#FF8738] cursor-pointer whitespace-nowrap"
+                          className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--rm-border)] px-2 text-[11px] font-semibold text-[#FF8738] hover:border-[#FF8738] cursor-pointer whitespace-nowrap"
                         >
                           <SlidersHorizontal className="w-3 h-3" />
                           <span>Ajuster</span>
@@ -361,17 +391,9 @@ export function CommercialStocksView({
                           type="button"
                           data-testid={`waste-stock-${st.id}`}
                           onClick={() => actions.onOpenWaste(st)}
-                          className="text-xs font-semibold text-[#D97706] hover:underline cursor-pointer px-1"
+                          className="inline-flex h-7 items-center px-1.5 text-[11px] font-semibold text-[#D97706] hover:underline cursor-pointer"
                         >
                           Perte
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => actions.onOpenEdit(st)}
-                          aria-label={`Modifier ${st.name}`}
-                          className="p-1 text-[var(--rm-ink-muted)] hover:text-[#FF8738] cursor-pointer"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
                         </button>
                       </span>
                     )}
@@ -384,7 +406,7 @@ export function CommercialStocksView({
               <tr>
                 <td
                   colSpan={actions.canWriteStocks ? 7 : 5}
-                  className="px-4 py-10 text-center text-xs text-[var(--rm-ink-muted)]"
+                  className="px-4 py-8 text-center text-xs text-[var(--rm-ink-muted)]"
                 >
                   Aucun plat préparé ou boisson suivi en stock commercial pour ce filtre. Activez le suivi sur un plat du catalogue ou cliquez sur « Ajouter un produit fini ».
                 </td>
@@ -488,27 +510,38 @@ export function RawMaterialsValuationView({
   rawMaterials,
   commercialValueXof,
   valuation,
+  rawCategories = [],
+  categoryFilter: controlledCategoryFilter,
+  setCategoryFilter: controlledSetCategoryFilter,
   sectionFilter,
   setSectionFilter,
   actions,
   onOpenAddRaw,
+  onOpenTransferSheet,
   addFormSlot,
 }: {
   rawMaterials: StockItem[];
   commercialValueXof: number;
   valuation?: StockValuationSummary | null;
+  rawCategories?: StockRawCategory[];
+  categoryFilter?: 'ALL' | 'RAW_BULK' | 'CONTROLLED' | 'PREPARATION';
+  setCategoryFilter?: (c: 'ALL' | 'RAW_BULK' | 'CONTROLLED' | 'PREPARATION') => void;
   sectionFilter: 'ALL' | StockSection;
   setSectionFilter: (s: 'ALL' | StockSection) => void;
   actions: StockRowActions;
   onOpenAddRaw: (
     defaultCategory: 'RAW_BULK_KITCHEN' | 'CONTROLLED_COMPONENT' | 'PREP_INGREDIENT',
   ) => void;
+  onOpenTransferSheet?: () => void;
   addFormSlot?: React.ReactNode;
 }) {
   const { t } = useTranslation();
-  const [categoryFilter, setCategoryFilter] = useState<
+  const [localCategoryFilter, setLocalCategoryFilter] = useState<
     'ALL' | 'RAW_BULK' | 'CONTROLLED' | 'PREPARATION'
   >('ALL');
+  const categoryFilter = controlledCategoryFilter ?? localCategoryFilter;
+  const setCategoryFilter = controlledSetCategoryFilter ?? setLocalCategoryFilter;
+  const [rawCategoryFilter, setRawCategoryFilter] = useState<string>('ALL');
   const [search, setSearch] = useState('');
 
   const kitchenRawBulkStocks = useMemo(
@@ -622,6 +655,18 @@ export function RawMaterialsValuationView({
           return false;
         }
         if (categoryFilter === 'PREPARATION' && !s.manualTracking) return false;
+        if (
+          categoryFilter === 'RAW_BULK' &&
+          rawCategoryFilter !== 'ALL'
+        ) {
+          if (rawCategoryFilter === '') {
+            if ((s.rawCategory || '').trim() !== '') return false;
+          } else if (
+            (s.rawCategory || '').toLowerCase() !== rawCategoryFilter.toLowerCase()
+          ) {
+            return false;
+          }
+        }
         if (sectionFilter !== 'ALL' && (s.stockSection || 'KITCHEN') !== sectionFilter) {
           return false;
         }
@@ -634,7 +679,18 @@ export function RawMaterialsValuationView({
           Math.max(0, stock.quantity) * Math.max(0, stock.unitCostXof),
         ),
       }));
-  }, [rawMaterials, categoryFilter, sectionFilter, query]);
+  }, [rawMaterials, categoryFilter, rawCategoryFilter, sectionFilter, query]);
+
+  const rawCategoryFilterOptions = useMemo(() => {
+    const names = new Set<string>(DEFAULT_RAW_BULK_CATEGORIES);
+    for (const rc of rawCategories) {
+      if (rc.name.trim()) names.add(rc.name.trim());
+    }
+    for (const s of kitchenRawBulkStocks) {
+      if (s.rawCategory?.trim()) names.add(s.rawCategory.trim());
+    }
+    return Array.from(names);
+  }, [rawCategories, kitchenRawBulkStocks]);
 
   const filteredValuationTotal = useMemo(
     () => rows.reduce((sum, r) => sum + r.lineValueXof, 0),
@@ -642,98 +698,97 @@ export function RawMaterialsValuationView({
   );
 
   return (
-    <div className="space-y-4" data-testid="raw-valuation-panel">
-      {actions.canWriteStocks && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 rounded-xl border border-[var(--rm-border)] bg-[var(--rm-surface)] p-4">
-          <div className="space-y-0.5">
-            <p className="text-[11px] font-medium text-[var(--rm-ink-muted)]">
-              Stock brut cuisine ({kitchenRawBulkStocks.length} réf.)
-            </p>
-            <p className="text-lg font-bold text-[var(--rm-ink)] tabular-nums">
-              {formatFcfa(kitchenRawBulkValueXof)}
-            </p>
-            <p className="text-[11px] text-[var(--rm-ink-muted)]">
-              Réserve globale · non liée aux fiches plats
-            </p>
-          </div>
-          <div className="space-y-0.5 sm:border-l sm:border-[var(--rm-border-subtle)] sm:pl-4">
-            <p className="text-[11px] font-medium text-[var(--rm-ink-muted)]">
-              Stock contrôlé cuisine ({kitchenControlledStocks.length} réf.)
-            </p>
-            <p className="text-lg font-bold text-[var(--rm-ink)] tabular-nums">
-              {formatFcfa(kitchenControlledValueXof)}
-            </p>
-            <p className="text-[11px] text-teal-700 dark:text-teal-300">
-              Repas du jour · doté depuis brut · déduit auto
-            </p>
-          </div>
-          <div className="space-y-0.5 lg:border-l lg:border-[var(--rm-border-subtle)] lg:pl-4">
-            <p className="text-[11px] font-medium text-[var(--rm-ink-muted)]">
-              Stock boissons & bar ({beverageComponentStocks.length} réf.)
-            </p>
-            <p className="text-lg font-bold text-[#14B8A6] tabular-nums">
-              {formatFcfa(beverageValueXof)}
-            </p>
-            <p className="text-[11px] text-[var(--rm-ink-muted)]">
-              Distinct des stocks cuisine
-            </p>
-          </div>
-          <div className="space-y-0.5 sm:border-l sm:border-[var(--rm-border-subtle)] sm:pl-4">
-            <p className="text-[11px] font-medium text-[var(--rm-ink-muted)]">
-              Valeur globale tous stocks
-            </p>
-            <p className="text-lg font-bold text-[#FF8738] tabular-nums">
-              {formatFcfa(globalTotalValueXof)}
-            </p>
-            <p className="text-[11px] text-[var(--rm-ink-muted)]">
-              Brut + contrôlé + prép. ({prepStocks.length}) + commercial
-            </p>
-          </div>
+    <div className="space-y-3" data-testid="raw-valuation-panel">
+      {/* Row 1: Primary sub-views + quick actions */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex p-1 rounded-xl bg-[var(--rm-surface)] border border-[var(--rm-border)] gap-1 overflow-x-auto max-w-full">
+          {(
+            [
+              { id: 'ALL', label: t('uiMenus.rawSubtabs.all', { count: rawMaterials.length }) },
+              {
+                id: 'RAW_BULK',
+                label: t('uiMenus.rawSubtabs.rawBulk', { count: kitchenRawBulkStocks.length }),
+              },
+              {
+                id: 'CONTROLLED',
+                label: t('uiMenus.rawSubtabs.controlled', { count: controlledStocks.length }),
+              },
+              {
+                id: 'PREPARATION',
+                label: t('uiMenus.rawSubtabs.preparation', { count: prepStocks.length }),
+              },
+            ] as const
+          ).map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              data-testid={`raw-subtab-${cat.id === 'ALL' ? 'valuation' : cat.id === 'RAW_BULK' ? 'raw-bulk' : cat.id === 'CONTROLLED' ? 'controlled' : 'preparation'}`}
+              onClick={() => setCategoryFilter(cat.id)}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                categoryFilter === cat.id
+                  ? 'bg-[#182333] dark:bg-[#FF8738] text-white'
+                  : 'text-[var(--rm-ink-muted)] hover:text-[var(--rm-ink)]'
+              }`}
+            >
+              {cat.label}
+            </button>
+          ))}
         </div>
-      )}
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
+        {actions.canWriteStocks && (
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenTransferSheet &&
+              (kitchenRawBulkStocks.length > 0 || kitchenControlledStocks.length > 0) && (
+                <button
+                  type="button"
+                  data-testid="open-kitchen-transfer-sheet-btn"
+                  onClick={onOpenTransferSheet}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#14B8A6] text-[#14B8A6] hover:bg-[#14B8A6]/10 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5" />
+                  <span>Fiche de transfert</span>
+                </button>
+              )}
+            <button
+              type="button"
+              onClick={() =>
+                onOpenAddRaw(
+                  categoryFilter === 'RAW_BULK'
+                    ? 'RAW_BULK_KITCHEN'
+                    : categoryFilter === 'PREPARATION'
+                      ? 'PREP_INGREDIENT'
+                      : 'CONTROLLED_COMPONENT',
+                )
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FF8738] hover:bg-[#F07322] text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Nouvelle matière première</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Row 2: Filters & compact inline valuation summary */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--rm-border)] bg-[var(--rm-surface)] px-3 py-2">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex p-1 rounded-xl bg-[var(--rm-surface)] border border-[var(--rm-border)] gap-1 overflow-x-auto max-w-full">
-            {(
-              [
-                { id: 'ALL', label: t('uiMenus.rawSubtabs.all', { count: rawMaterials.length }) },
-                {
-                  id: 'RAW_BULK',
-                  label: t('uiMenus.rawSubtabs.rawBulk', { count: kitchenRawBulkStocks.length }),
-                },
-                {
-                  id: 'CONTROLLED',
-                  label: t('uiMenus.rawSubtabs.controlled', { count: controlledStocks.length }),
-                },
-                {
-                  id: 'PREPARATION',
-                  label: t('uiMenus.rawSubtabs.preparation', { count: prepStocks.length }),
-                },
-              ] as const
-            ).map((cat) => (
-              <button
-                key={cat.id}
-                type="button"
-                data-testid={`raw-subtab-${cat.id === 'ALL' ? 'valuation' : cat.id === 'RAW_BULK' ? 'raw-bulk' : cat.id === 'CONTROLLED' ? 'controlled' : 'preparation'}`}
-                onClick={() => setCategoryFilter(cat.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-                  categoryFilter === cat.id
-                    ? 'bg-[#182333] dark:bg-[#FF8738] text-white'
-                    : 'text-[var(--rm-ink-muted)] hover:text-[var(--rm-ink)]'
-                }`}
-              >
-                {cat.label}
-              </button>
-            ))}
+          <div className="relative min-w-[190px]">
+            <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--rm-ink-muted)]" />
+            <input
+              aria-label="Rechercher une matière première"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Rechercher..."
+              className="w-full rounded-lg border border-[var(--rm-border-input)] bg-[var(--rm-surface)] py-1 pl-8 pr-2.5 text-xs text-[var(--rm-ink)]"
+            />
           </div>
 
-          <div className="inline-flex p-1 rounded-xl bg-[var(--rm-surface)] border border-[var(--rm-border)] gap-1">
+          <div className="inline-flex p-0.5 rounded-lg bg-[var(--rm-surface-muted)] border border-[var(--rm-border-subtle)] gap-0.5">
             <button
               type="button"
               data-testid="stocks-section-all"
               onClick={() => setSectionFilter('ALL')}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
                 sectionFilter === 'ALL'
                   ? 'bg-[#182333] dark:bg-[#FF8738] text-white'
                   : 'text-[var(--rm-ink-muted)] hover:text-[var(--rm-ink)]'
@@ -745,7 +800,7 @@ export function RawMaterialsValuationView({
               type="button"
               data-testid="stocks-section-kitchen"
               onClick={() => setSectionFilter('KITCHEN')}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
                 sectionFilter === 'KITCHEN'
                   ? 'bg-[#182333] dark:bg-[#FF8738] text-white'
                   : 'text-[var(--rm-ink-muted)] hover:text-[var(--rm-ink)]'
@@ -757,7 +812,7 @@ export function RawMaterialsValuationView({
               type="button"
               data-testid="stocks-section-beverage"
               onClick={() => setSectionFilter('BEVERAGE')}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
                 sectionFilter === 'BEVERAGE'
                   ? 'bg-[#182333] dark:bg-[#FF8738] text-white'
                   : 'text-[var(--rm-ink-muted)] hover:text-[var(--rm-ink)]'
@@ -767,56 +822,66 @@ export function RawMaterialsValuationView({
             </button>
           </div>
 
-          <div className="relative min-w-[200px]">
-            <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-[var(--rm-ink-muted)]" />
-            <input
-              aria-label="Rechercher une matière première"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Rechercher..."
-              className="w-full rounded-lg border border-[var(--rm-border-input)] bg-[var(--rm-surface)] py-1.5 pl-8 pr-3 text-xs text-[var(--rm-ink)]"
-            />
-          </div>
+          {categoryFilter === 'RAW_BULK' && (
+            <select
+              aria-label="Filtrer le stock brut par catégorie"
+              data-testid="raw-bulk-category-filter"
+              value={rawCategoryFilter}
+              onChange={(e) => setRawCategoryFilter(e.target.value)}
+              className="rounded-lg border border-[var(--rm-border-input)] bg-[var(--rm-surface)] px-2.5 py-1 text-xs text-[var(--rm-ink)]"
+            >
+              <option value="ALL">Toutes catégories brut</option>
+              <option value="">Non classé</option>
+              {rawCategoryFilterOptions.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
 
         {actions.canWriteStocks && (
-          <button
-            type="button"
-            onClick={() =>
-              onOpenAddRaw(
-                categoryFilter === 'RAW_BULK'
-                  ? 'RAW_BULK_KITCHEN'
-                  : categoryFilter === 'PREPARATION'
-                    ? 'PREP_INGREDIENT'
-                    : 'CONTROLLED_COMPONENT',
-              )
-            }
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#FF8738] hover:bg-[#F07322] text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Nouvelle matière première</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--rm-ink-muted)] tabular-nums">
+            <span>
+              Brut : <strong className="text-[var(--rm-ink)]">{formatFcfa(kitchenRawBulkValueXof)}</strong>
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              Contrôlé : <strong className="text-teal-700 dark:text-teal-300">{formatFcfa(kitchenControlledValueXof)}</strong>
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              Boissons : <strong className="text-[#14B8A6]">{formatFcfa(beverageValueXof)}</strong>
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              Global : <strong className="text-[#FF8738]">{formatFcfa(globalTotalValueXof)}</strong>
+            </span>
+          </div>
         )}
       </div>
 
       {addFormSlot}
 
       <div className="overflow-x-auto rounded-xl border border-[var(--rm-border)] bg-[var(--rm-surface)]">
-        <table className="w-full text-left text-sm">
-          <thead className="bg-[var(--rm-surface-muted)] text-xs text-[var(--rm-ink-muted)]">
+        <table className="w-full text-left text-xs">
+          <thead className="bg-[var(--rm-surface-muted)] text-[11px] text-[var(--rm-ink-muted)] border-b border-[var(--rm-border-subtle)]">
             <tr>
-              <th className="px-4 py-3 font-semibold">Matière première</th>
-              <th className="px-4 py-3 font-semibold">Catégorie & suivi</th>
-              <th className="px-4 py-3 font-semibold text-right">Stock</th>
-              <th className="px-4 py-3 font-semibold text-right">Seuil</th>
+              <th className="px-2.5 py-2 font-semibold">Matière première</th>
+              <th className="px-2.5 py-2 font-semibold whitespace-nowrap">Catégorie</th>
+              <th className="px-2.5 py-2 font-semibold text-right whitespace-nowrap">Stock</th>
+              <th className="px-2.5 py-2 font-semibold text-right whitespace-nowrap">Seuil</th>
               {actions.canWriteStocks && (
                 <>
-                  <th className="px-4 py-3 font-semibold text-right">Prix d’achat</th>
-                  <th className="px-4 py-3 font-semibold text-right">Estimation détaillée</th>
+                  <th className="px-2.5 py-2 font-semibold text-right whitespace-nowrap">Prix unit.</th>
+                  <th className="px-2.5 py-2 font-semibold text-right whitespace-nowrap">Valeur</th>
                 </>
               )}
-              <th className="px-4 py-3 font-semibold">État</th>
-              <th className="px-4 py-3 font-semibold text-right">Actions</th>
+              <th className="px-2.5 py-2 font-semibold whitespace-nowrap">État</th>
+              <th className="sticky right-0 z-10 bg-[var(--rm-surface-muted)] border-l border-[var(--rm-border-subtle)] px-2.5 py-2 font-semibold text-right whitespace-nowrap">
+                Actions
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[var(--rm-border-subtle)]">
@@ -829,33 +894,67 @@ export function RawMaterialsValuationView({
                 rawTotalValueXof > 0
                   ? Math.round((lineValueXof / rawTotalValueXof) * 1000) / 10
                   : 0;
+              const categoryShortLabel = isBeverage
+                ? isPrep
+                  ? 'Boissons · Manuel'
+                  : 'Boissons · Auto'
+                : isRawBulk
+                  ? stock.rawCategory
+                    ? `Brut · ${stock.rawCategory}`
+                    : 'Brut cuisine'
+                  : isPrep
+                    ? 'Prép. · Manuel'
+                    : 'Contrôlé cuisine';
+              const categoryTitle = isBeverage
+                ? isPrep
+                  ? 'Boissons · Suivi manuel'
+                  : 'Stock boissons · Déduit auto'
+                : isRawBulk
+                  ? stock.rawCategory
+                    ? `Stock brut · ${stock.rawCategory} (non lié aux plats)`
+                    : 'Stock brut cuisine · Non lié aux plats'
+                  : isPrep
+                    ? 'Préparation cuisine · Manuel'
+                    : 'Stock contrôlé cuisine · Repas du jour';
+
               return (
                 <tr
                   key={stock.id}
                   data-testid={`stock-row-${stock.id}`}
-                  className="hover:bg-[var(--rm-surface-hover)] transition-colors"
+                  className="group hover:bg-[var(--rm-surface-hover)] transition-colors"
                 >
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-2">
+                  <td className="px-2.5 py-1.5 max-w-[230px]">
+                    <div className="flex items-center gap-1.5">
                       {critical && (
                         <AlertTriangle className="w-3.5 h-3.5 text-[#E05252] shrink-0" />
                       )}
-                      <span className="font-semibold text-[var(--rm-ink)]">
-                        {stock.name}
-                      </span>
+                      {actions.canWriteStocks ? (
+                        <button
+                          type="button"
+                          onClick={() => actions.onOpenEdit(stock)}
+                          title={`Modifier ${stock.name}`}
+                          className="font-semibold text-[var(--rm-ink)] hover:text-[#FF8738] hover:underline truncate text-left cursor-pointer"
+                        >
+                          {stock.name}
+                        </button>
+                      ) : (
+                        <span className="font-semibold text-[var(--rm-ink)] truncate">
+                          {stock.name}
+                        </span>
+                      )}
                     </div>
-                    <p className="text-xs text-[var(--rm-ink-muted)]">
-                      {isBeverage ? 'Boissons & Bar (distinct)' : 'Cuisine'}
-                      {stock.sourceStockName ? ` · Issu de ${stock.sourceStockName}` : ''}
+                    <p className="text-[11px] text-[var(--rm-ink-muted)] truncate">
+                      {isBeverage ? 'Boissons' : 'Cuisine'}
+                      {stock.sourceStockName ? ` · ← ${stock.sourceStockName}` : ''}
                       {stock.supplierName ? ` · ${stock.supplierName}` : ''}
                       {(stock.usedInRecipesCount ?? 0) > 0
-                        ? ` · ${stock.usedInRecipesCount} recette(s)`
+                        ? ` · ${stock.usedInRecipesCount} rec.`
                         : ''}
                     </p>
                   </td>
-                  <td className="px-4 py-3 whitespace-nowrap">
+                  <td className="px-2.5 py-1.5 whitespace-nowrap max-w-[170px] truncate" title={categoryTitle}>
                     <span
-                      className={`text-xs font-semibold ${
+                      className={`text-[11px] font-semibold ${
                         isRawBulk
                           ? 'text-[var(--rm-ink)]'
                           : isPrep
@@ -865,55 +964,47 @@ export function RawMaterialsValuationView({
                               : 'text-teal-700 dark:text-teal-300'
                       }`}
                     >
-                      {isBeverage
-                        ? isPrep
-                          ? 'Boissons · Suivi manuel'
-                          : 'Stock boissons · Déduit auto'
-                        : isRawBulk
-                          ? 'Stock brut cuisine · Non lié aux plats'
-                          : isPrep
-                            ? 'Préparation cuisine · Manuel'
-                            : 'Stock contrôlé cuisine · Repas du jour'}
+                      {categoryShortLabel}
                     </span>
                   </td>
                   <td
-                    className={`px-4 py-3 text-right font-bold tabular-nums whitespace-nowrap ${
+                    className={`px-2.5 py-1.5 text-right font-bold tabular-nums whitespace-nowrap ${
                       critical ? 'text-[#E05252]' : 'text-[var(--rm-ink)]'
                     }`}
                   >
                     {stock.quantity} {stock.unit}
                   </td>
-                  <td className="px-4 py-3 text-right text-xs text-[var(--rm-ink-muted)] tabular-nums whitespace-nowrap">
+                  <td className="px-2.5 py-1.5 text-right text-[var(--rm-ink-muted)] tabular-nums whitespace-nowrap">
                     {stock.minThreshold} {stock.unit}
                   </td>
                   {actions.canWriteStocks && (
                     <>
-                      <td className="px-4 py-3 text-right text-xs text-[var(--rm-ink-muted)] tabular-nums whitespace-nowrap">
-                        {formatFcfa(stock.unitCostXof)} / {stock.unit}
+                      <td className="px-2.5 py-1.5 text-right text-[var(--rm-ink-muted)] tabular-nums whitespace-nowrap">
+                        {formatFcfa(stock.unitCostXof)}
                       </td>
-                      <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap">
+                      <td className="px-2.5 py-1.5 text-right tabular-nums whitespace-nowrap">
                         <span className="font-semibold text-[var(--rm-ink)]">
                           {formatFcfa(lineValueXof)}
                         </span>
-                        <span className="ml-1.5 text-[11px] text-[var(--rm-ink-muted)]">
+                        <span className="ml-1 text-[11px] text-[var(--rm-ink-muted)]">
                           ({share}%)
                         </span>
                       </td>
                     </>
                   )}
-                  <td className="px-4 py-3">
+                  <td className="px-2.5 py-1.5 whitespace-nowrap">
                     <StatusText
                       quantity={stock.quantity}
                       minThreshold={stock.minThreshold}
                     />
                   </td>
-                  <td className="px-4 py-3 text-right whitespace-nowrap">
-                    <span className="inline-flex items-center gap-1.5">
+                  <td className="sticky right-0 z-10 bg-[var(--rm-surface)] group-hover:bg-[var(--rm-surface-hover)] border-l border-[var(--rm-border-subtle)] px-2.5 py-1.5 text-right whitespace-nowrap transition-colors">
+                    <span className="inline-flex items-center gap-1">
                       {actions.canReportManualDecrease && stock.manualTracking && (
                         <button
                           type="button"
                           onClick={() => actions.onOpenReportDecrease(stock)}
-                          className="text-xs font-semibold text-[#D97706] hover:underline cursor-pointer mr-1"
+                          className="h-7 px-1.5 text-[11px] font-semibold text-[#D97706] hover:underline cursor-pointer"
                         >
                           Signaler baisse
                         </button>
@@ -924,13 +1015,34 @@ export function RawMaterialsValuationView({
                           title="Envoyer alerte seuil critique"
                           aria-label={`Notifier ${stock.name}`}
                           onClick={() => actions.onManualAlert(stock)}
-                          className="p-1.5 rounded-lg border border-[var(--rm-border)] text-[#E05252] hover:border-[#E05252] cursor-pointer"
+                          className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-[var(--rm-border)] text-[#E05252] hover:border-[#E05252] cursor-pointer"
                         >
                           <Bell className="w-3.5 h-3.5" />
                         </button>
                       )}
                       {actions.canWriteStocks && (
                         <>
+                          <button
+                            type="button"
+                            data-testid={`edit-stock-${stock.id}`}
+                            onClick={() => actions.onOpenEdit(stock)}
+                            aria-label={`Modifier ${stock.name}`}
+                            title="Modifier la fiche, catégorie, unité ou seuil"
+                            className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--rm-border)] px-2 text-[11px] font-semibold text-[var(--rm-ink)] hover:border-[#FF8738] hover:text-[#FF8738] cursor-pointer"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            <span>Modif.</span>
+                          </button>
+                          <button
+                            type="button"
+                            title="Ajuster la quantité (motif obligatoire)"
+                            aria-label={`Ajustement manuel ${stock.name}`}
+                            onClick={() => actions.onOpenMove(stock, 'INVENTORY')}
+                            className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--rm-border)] px-2 text-[11px] font-semibold text-[#FF8738] hover:border-[#FF8738] cursor-pointer"
+                          >
+                            <SlidersHorizontal className="w-3 h-3" />
+                            <span>Ajuster</span>
+                          </button>
                           {!isBeverage && !isPrep && actions.onOpenTransfer && (
                             <button
                               type="button"
@@ -946,7 +1058,7 @@ export function RawMaterialsValuationView({
                                   isRawBulk ? 'RAW_TO_CONTROLLED' : 'CONTROLLED_TO_RAW',
                                 )
                               }
-                              className="inline-flex items-center gap-1 rounded-lg border border-[var(--rm-border)] px-2 py-1 text-xs font-semibold text-[#14B8A6] hover:border-[#14B8A6] cursor-pointer"
+                              className="inline-flex h-7 items-center rounded-md border border-[var(--rm-border)] px-2 text-[11px] font-semibold text-[#14B8A6] hover:border-[#14B8A6] cursor-pointer"
                             >
                               <span>{isRawBulk ? '→ Contrôlé' : '↩ Brut'}</span>
                             </button>
@@ -956,26 +1068,16 @@ export function RawMaterialsValuationView({
                             title="Approvisionner (+)"
                             aria-label={`Approvisionner ${stock.name}`}
                             onClick={() => actions.onOpenMove(stock, 'IN')}
-                            className="p-1.5 rounded-lg border border-[var(--rm-border)] text-[#14B8A6] hover:border-[#14B8A6] cursor-pointer"
+                            className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-[var(--rm-border)] text-[#14B8A6] hover:border-[#14B8A6] cursor-pointer"
                           >
                             <ArrowUp className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            title="Ajuster la quantité (motif obligatoire)"
-                            aria-label={`Ajustement manuel ${stock.name}`}
-                            onClick={() => actions.onOpenMove(stock, 'INVENTORY')}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[var(--rm-border)] px-2 py-1 text-xs font-semibold text-[#FF8738] hover:border-[#FF8738] cursor-pointer"
-                          >
-                            <SlidersHorizontal className="w-3 h-3" />
-                            <span>Ajuster</span>
                           </button>
                           <button
                             type="button"
                             title="Sortie manuelle (-)"
                             aria-label={`Sortie ${stock.name}`}
                             onClick={() => actions.onOpenMove(stock, 'OUT')}
-                            className="p-1.5 rounded-lg border border-[var(--rm-border)] text-[#E05252] hover:border-[#E05252] cursor-pointer"
+                            className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-[var(--rm-border)] text-[#E05252] hover:border-[#E05252] cursor-pointer"
                           >
                             <ArrowDown className="w-3.5 h-3.5" />
                           </button>
@@ -983,35 +1085,27 @@ export function RawMaterialsValuationView({
                             type="button"
                             data-testid={`waste-stock-${stock.id}`}
                             onClick={() => actions.onOpenWaste(stock)}
-                            className="text-xs font-semibold text-[#D97706] hover:underline cursor-pointer px-1"
+                            className="inline-flex h-7 items-center px-1.5 text-[11px] font-semibold text-[#D97706] hover:underline cursor-pointer"
                           >
                             Perte
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => actions.onOpenEdit(stock)}
-                            aria-label={`Modifier ${stock.name}`}
-                            className="p-1 text-[var(--rm-ink-muted)] hover:text-[#FF8738] cursor-pointer"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
                           {actions.confirmDeleteStockId === stock.id ? (
                             <span
-                              className="inline-flex items-center gap-1 ml-1"
+                              className="inline-flex items-center gap-1 ml-0.5"
                               title="Supprimer ce stock détache les fiches recettes liées sans supprimer vos plats du menu"
                             >
                               <button
                                 type="button"
                                 data-testid={`confirm-delete-stock-${stock.id}`}
                                 onClick={() => void actions.onDeleteStock(stock.id)}
-                                className="px-2 py-0.5 rounded bg-[#E05252] text-white text-[11px] font-semibold cursor-pointer"
+                                className="h-7 px-2 rounded-md bg-[#E05252] text-white text-[11px] font-semibold cursor-pointer"
                               >
                                 {(stock.usedInRecipesCount ?? 0) > 0 ? 'Détacher & Suppr.' : 'Confirmer'}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => actions.setConfirmDeleteStockId(null)}
-                                className="px-2 py-0.5 rounded border border-[var(--rm-border)] text-[var(--rm-ink-muted)] text-[11px] cursor-pointer"
+                                className="h-7 px-2 rounded-md border border-[var(--rm-border)] text-[var(--rm-ink-muted)] text-[11px] cursor-pointer"
                               >
                                 Annuler
                               </button>
@@ -1022,7 +1116,7 @@ export function RawMaterialsValuationView({
                               data-testid={`delete-stock-${stock.id}`}
                               onClick={() => actions.setConfirmDeleteStockId(stock.id)}
                               aria-label={`Supprimer ${stock.name}`}
-                              className="p-1 text-[#E05252] hover:opacity-80 cursor-pointer"
+                              className="inline-flex items-center justify-center w-7 h-7 rounded-md text-[#E05252] hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -1039,7 +1133,7 @@ export function RawMaterialsValuationView({
               <tr>
                 <td
                   colSpan={actions.canWriteStocks ? 8 : 6}
-                  className="px-4 py-10 text-center text-xs text-[var(--rm-ink-muted)]"
+                  className="px-4 py-8 text-center text-xs text-[var(--rm-ink-muted)]"
                 >
                   Aucune matière première ne correspond aux filtres sélectionnés.
                 </td>
@@ -1049,17 +1143,18 @@ export function RawMaterialsValuationView({
           {actions.canWriteStocks && rows.length > 0 && (
             <tfoot className="bg-[var(--rm-surface-muted)] border-t border-[var(--rm-border)] text-xs font-bold">
               <tr>
-                <td colSpan={5} className="px-4 py-3 text-right text-[var(--rm-ink)]">
-                  Total sélection ({rows.length} référence(s)) :
+                <td colSpan={5} className="px-2.5 py-2 text-right text-[var(--rm-ink)]">
+                  Total sélection ({rows.length} réf.) :
                 </td>
-                <td className="px-4 py-3 text-right text-sm text-[#14B8A6] tabular-nums">
+                <td className="px-2.5 py-2 text-right text-xs text-[#14B8A6] tabular-nums whitespace-nowrap">
                   {formatFcfa(filteredValuationTotal)}
                 </td>
-                <td colSpan={2} className="px-4 py-3 text-xs text-[var(--rm-ink-muted)] tabular-nums">
+                <td className="px-2.5 py-2 text-[11px] text-[var(--rm-ink-muted)] tabular-nums whitespace-nowrap">
                   {rawTotalValueXof > 0
-                    ? `${Math.round((filteredValuationTotal / rawTotalValueXof) * 100)}% du stock matières`
+                    ? `${Math.round((filteredValuationTotal / rawTotalValueXof) * 100)}%`
                     : '0%'}
                 </td>
+                <td className="sticky right-0 z-10 bg-[var(--rm-surface-muted)] border-l border-[var(--rm-border-subtle)] px-2.5 py-2" />
               </tr>
             </tfoot>
           )}

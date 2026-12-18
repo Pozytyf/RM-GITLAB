@@ -414,6 +414,14 @@ export type StockSection = 'KITCHEN' | 'BEVERAGE';
 
 export type KitchenStockType = 'RAW_BULK' | 'CONTROLLED';
 
+export interface StockRawCategory {
+  id: string;
+  restaurantId: string;
+  name: string;
+  sortOrder: number;
+  isDefault?: boolean;
+}
+
 export interface StockItem {
   id: string;
   restaurantId: string;
@@ -422,6 +430,7 @@ export interface StockItem {
   stockSection: StockSection;
   stockKind?: 'COMPONENT' | 'PRODUCT';
   kitchenStockType?: KitchenStockType | null;
+  rawCategory?: string;
   sourceStockId?: string | null;
   sourceStockName?: string | null;
   manualTracking?: boolean;

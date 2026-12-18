@@ -24,6 +24,8 @@ await jest.unstable_mockModule('../services/paymentGatewayService.ts', () => ({
   isWebhookSignatureAllowedForTarget: jest.fn(() => true),
   validateGatewayApiUrl: jest.fn(async (url: string) => ({ ok: true, url: new URL(url) })),
   validateGatewayApiUrlSyntax: jest.fn((url: string) => ({ ok: true, url: new URL(url) })),
+  resolvePinnedGatewayAddress: jest.fn(async () => ({ address: '93.184.216.34', family: 4 as const })),
+  requestPinnedGateway: jest.fn(async () => ({ ok: true, status: 200, bodyText: '' })),
 }));
 
 const { createExpressApp } = await import('../app.ts');

@@ -326,6 +326,15 @@ export class RestaurantRepository extends BaseRepository {
   deleteStockItem(stockId: string, rid: string, trx?: Knex | Knex.Transaction) {
     return this.suppliersAlerts.deleteStockItem(stockId, rid, trx);
   }
+  listRawStockCategories(rid: string, trx?: Knex | Knex.Transaction) {
+    return this.suppliersAlerts.listRawStockCategories(rid, trx);
+  }
+  ensureRawStockCategory(rid: string, rawName: string, trx?: Knex | Knex.Transaction) {
+    return this.suppliersAlerts.ensureRawStockCategory(rid, rawName, trx);
+  }
+  deleteRawStockCategory(categoryId: string, rid: string, trx?: Knex | Knex.Transaction) {
+    return this.suppliersAlerts.deleteRawStockCategory(categoryId, rid, trx);
+  }
   findCriticalStocks(rid: string, trx?: Knex | Knex.Transaction) {
     return this.suppliersAlerts.findCriticalStocks(rid, trx);
   }

@@ -146,7 +146,6 @@ export async function up(knex: Knex): Promise<void> {
     await knex.raw('ALTER TABLE stocks FORCE ROW LEVEL SECURITY');
     await knex.raw('ALTER TABLE menu_items ENABLE ROW LEVEL SECURITY');
     await knex.raw('ALTER TABLE menu_items FORCE ROW LEVEL SECURITY');
-    await knex.raw("DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'restomax_runtime') THEN GRANT SELECT, INSERT, UPDATE, DELETE ON stocks, menu_items TO restomax_runtime; END IF; END $$");
   }
 }
 

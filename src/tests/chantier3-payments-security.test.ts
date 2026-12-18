@@ -100,7 +100,6 @@ test('Production payment gateway credentials always resolve to TEST even if LIVE
     await withTempEnv(
       {
         NODE_ENV: 'production',
-        VERCEL: '1',
         PAYMENT_MODE: 'LIVE',
       },
       async () => {
@@ -117,7 +116,6 @@ test('1. Production forbids simulated payments and rejects pay_sim_* tokens', as
   await withTempEnv(
     {
       NODE_ENV: 'production',
-      VERCEL: undefined,
       ALLOW_SIMULATED_PAYMENTS: undefined,
       PAYMENT_PUBLIC_KEY: undefined,
       PAYMENT_SECRET_KEY: undefined,

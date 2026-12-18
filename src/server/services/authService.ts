@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { generateId, getKnex } from '../db.ts';
 import {
+  getDbClientType,
   runWithBypassRls,
   runWithSuperAdminContext,
   runWithTenantContext,
@@ -1869,6 +1870,156 @@ export class AuthService extends BaseService<AuthRepository> {
         },
       };
     });
+  }
+
+  /**
+   * Procédure idempotente de création du premier Super-Admin lors du déploiement.
+   * Si un Super-Admin réel existe déjà ou si l'initialisation est verrouillée,
+   * aucune modification n'est effectuée.
+   */
+  async ensureFirstSuperAdminAtDeploy(options?: {
+    email?: string;
+    password?: string;
+    fullName?: string;
+    phone?: string;
+  }): Promise<
+    | { status: 'CREATED'; userId: string; email: string }
+    | {
+        status: 'ALREADY_INITIALIZED';
+        reason: 'LOCKED' | 'ACTIVE_SUPERADMIN' | 'PENDING_INVITE' | 'EXISTING_SUPERADMIN';
+      }
+    | { status: 'SKIPPED_NOT_CONFIGURED' }
+  > {
+    const rawEmail = (
+      options?.email ??
+      process.env.SUPERADMIN_INIT_EMAIL ??
+      ''
+    )
+      .trim()
+      .toLowerCase();
+    const rawPassword =
+      options?.password ?? process.env.SUPERADMIN_INIT_PASSWORD ?? '';
+    const rawFullName = (
+      options?.fullName ??
+      process.env.SUPERADMIN_INIT_FULL_NAME ??
+      ''
+    ).trim();
+    const rawPhone = (
+      options?.phone ??
+      process.env.SUPERADMIN_INIT_PHONE ??
+      ''
+    ).trim();
+
+    const isProd = isProductionLikeRuntime();
+
+    return runWithBypassRls(() =>
+      withTransaction(async (trx) => {
+        if (getDbClientType(trx) === 'pg') {
+          await trx.raw('SELECT pg_advisory_xact_lock(918273645)');
+        }
+
+        const state = await authRepository.getSuperAdminBootstrapState(trx);
+        if (state.hasLockedFlag) {
+          return { status: 'ALREADY_INITIALIZED', reason: 'LOCKED' };
+        }
+        if (state.pendingSuperAdmin) {
+          return { status: 'ALREADY_INITIALIZED', reason: 'PENDING_INVITE' };
+        }
+        if (
+          isProd
+            ? state.activeSuperAdmins > 0
+            : state.activeSuperAdmins > 0 && !state.onlyDemoSeeded
+        ) {
+          return { status: 'ALREADY_INITIALIZED', reason: 'ACTIVE_SUPERADMIN' };
+        }
+        if (state.nonDemoSuperAdmins > 0) {
+          return { status: 'ALREADY_INITIALIZED', reason: 'EXISTING_SUPERADMIN' };
+        }
+
+        const hasEmail = rawEmail.length > 0;
+        const hasPassword = rawPassword.length > 0;
+        if (!hasEmail && !hasPassword) {
+          return { status: 'SKIPPED_NOT_CONFIGURED' };
+        }
+        if (!hasEmail || !hasPassword) {
+          throw new AppError(
+            400,
+            'Configuration Super-Admin de déploiement incomplète : définissez SUPERADMIN_INIT_EMAIL et SUPERADMIN_INIT_PASSWORD ensemble.',
+          );
+        }
+
+        if (
+          rawEmail.length > 160 ||
+          !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)
+        ) {
+          throw new AppError(
+            400,
+            'SUPERADMIN_INIT_EMAIL doit être une adresse e-mail valide.',
+          );
+        }
+
+        const fullName = rawFullName || 'Super-Administrateur Resto’MAX';
+        if (fullName.length < 2 || fullName.length > 120) {
+          throw new AppError(
+            400,
+            'SUPERADMIN_INIT_FULL_NAME doit contenir entre 2 et 120 caractères.',
+          );
+        }
+
+        if (rawPassword.trim() === 'RestoMax2026!') {
+          throw new AppError(
+            400,
+            'Le mot de passe de démonstration est interdit pour SUPERADMIN_INIT_PASSWORD.',
+          );
+        }
+
+        const minPasswordLen = isProd ? 12 : 10;
+        if (rawPassword.length < minPasswordLen) {
+          throw new AppError(
+            400,
+            `SUPERADMIN_INIT_PASSWORD doit contenir au moins ${minPasswordLen} caractères.`,
+          );
+        }
+
+        const existingUser = await authRepository.findUserByEmail(rawEmail, trx);
+        if (existingUser) {
+          throw new AppError(
+            409,
+            'Impossible de créer le Super-Admin : un compte utilisateur existe déjà avec cette adresse e-mail.',
+          );
+        }
+
+        const userId = generateId('usr');
+        const now = new Date().toISOString();
+        const passwordHash = bcrypt.hashSync(rawPassword, 10);
+
+        await authRepository.createFirstSuperAdminAndLock(
+          {
+            id: userId,
+            email: rawEmail,
+            passwordHash,
+            fullName,
+            phone: rawPhone,
+            now,
+            disableDemoSuperAdmin: state.onlyDemoSeeded,
+          },
+          trx,
+        );
+
+        await recordAudit(trx, {
+          actorUserId: userId,
+          actorEmail: rawEmail,
+          actorRole: 'SUPER_ADMIN',
+          restaurantId: null,
+          action: 'FIRST_SUPERADMIN_PROVISIONED_AT_DEPLOY',
+          targetType: 'USER',
+          targetId: userId,
+          details: `Création automatique du premier Super-Admin au déploiement (${fullName})`,
+        });
+
+        return { status: 'CREATED', userId, email: rawEmail };
+      }),
+    );
   }
 }
 

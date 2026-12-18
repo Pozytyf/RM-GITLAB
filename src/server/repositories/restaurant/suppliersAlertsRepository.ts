@@ -2,7 +2,15 @@ import type { Knex } from 'knex';
 import { generateId } from '../../db.ts';
 import { getDbClientType } from '../../knex.ts';
 import { decryptSecret, encryptSecret } from '../../secrets.ts';
-import { convertStockUnit, roundStockQty, type StockOutPolicy } from '../../../shared/stockUnits.ts';
+import {
+  convertStockUnit,
+  roundStockQty,
+  type StockOutPolicy,
+} from '../../../shared/stockUnits.ts';
+import {
+  DEFAULT_RAW_BULK_CATEGORIES,
+  normalizeRawCategoryName,
+} from '../../../shared/stockCategories.ts';
 import type {
   NotificationOrderDetails,
   NotificationOrderDetailsItem,
@@ -27,6 +35,7 @@ export class SuppliersAlertsRepository extends BaseRepository {
         conn.raw(
           "CASE WHEN COALESCE(s.stock_section, 'KITCHEN') = 'BEVERAGE' THEN NULL ELSE COALESCE(s.kitchen_stock_type, 'CONTROLLED') END as \"kitchenStockType\"",
         ),
+        conn.raw("COALESCE(s.raw_category, '') as \"rawCategory\""),
         's.source_stock_id as sourceStockId',
         conn.raw(
           '(SELECT src.name FROM stocks src WHERE src.id = s.source_stock_id AND src.restaurant_id = s.restaurant_id AND src.deleted_at IS NULL LIMIT 1) as "sourceStockName"',
@@ -58,6 +67,10 @@ export class SuppliersAlertsRepository extends BaseRepository {
           : s.kitchenStockType === 'RAW_BULK'
             ? ('RAW_BULK' as const)
             : ('CONTROLLED' as const),
+      rawCategory:
+        s.stockSection === 'KITCHEN' && s.kitchenStockType === 'RAW_BULK'
+          ? String(s.rawCategory || '')
+          : '',
       sourceStockId: s.sourceStockId ? String(s.sourceStockId) : null,
       sourceStockName: s.sourceStockName ? String(s.sourceStockName) : null,
       manualTracking: Boolean(s.manualTracking),
@@ -153,6 +166,7 @@ export class SuppliersAlertsRepository extends BaseRepository {
       stockSection: 'KITCHEN' | 'BEVERAGE';
       stockKind?: 'COMPONENT' | 'PRODUCT';
       kitchenStockType?: 'RAW_BULK' | 'CONTROLLED' | null;
+      rawCategory?: string;
       sourceStockId?: string | null;
       manualTracking?: boolean;
       initialPurchase?: boolean;
@@ -193,6 +207,10 @@ export class SuppliersAlertsRepository extends BaseRepository {
       stock_section: params.stockSection,
       stock_kind: resolvedKind,
       kitchen_stock_type: resolvedKitchenType,
+      raw_category:
+        params.stockSection === 'KITCHEN' && resolvedKitchenType === 'RAW_BULK'
+          ? normalizeRawCategoryName(params.rawCategory)
+          : '',
       source_stock_id:
         params.stockSection === 'KITCHEN' && resolvedKitchenType === 'CONTROLLED'
           ? (params.sourceStockId ?? null)
@@ -356,6 +374,7 @@ export class SuppliersAlertsRepository extends BaseRepository {
         stock_section: string;
         stock_kind: string;
         kitchen_stock_type: 'RAW_BULK' | 'CONTROLLED' | null;
+        raw_category: string;
         source_stock_id: string | null;
         manual_tracking: number;
         min_threshold: number;
@@ -377,6 +396,7 @@ export class SuppliersAlertsRepository extends BaseRepository {
         conn.raw(
           "CASE WHEN COALESCE(stock_section, 'KITCHEN') = 'BEVERAGE' THEN NULL ELSE COALESCE(kitchen_stock_type, 'CONTROLLED') END as kitchen_stock_type",
         ),
+        conn.raw("COALESCE(raw_category, '') as raw_category"),
         'source_stock_id',
         conn.raw('COALESCE(manual_tracking, 0) as manual_tracking'),
         'min_threshold',
@@ -398,6 +418,7 @@ export class SuppliersAlertsRepository extends BaseRepository {
       stock_section: string;
       stock_kind: string;
       kitchen_stock_type: 'RAW_BULK' | 'CONTROLLED' | null;
+      raw_category: string;
       source_stock_id: string | null;
       manual_tracking: number;
       min_threshold: number;
@@ -413,6 +434,7 @@ export class SuppliersAlertsRepository extends BaseRepository {
             : r.kitchen_stock_type === 'RAW_BULK'
               ? 'RAW_BULK'
               : 'CONTROLLED',
+        raw_category: String(r.raw_category || ''),
         source_stock_id: r.source_stock_id ? String(r.source_stock_id) : null,
         manual_tracking: Number(r.manual_tracking || 0),
       });
@@ -437,6 +459,7 @@ export class SuppliersAlertsRepository extends BaseRepository {
         conn.raw(
           "CASE WHEN COALESCE(stock_section, 'KITCHEN') = 'BEVERAGE' THEN NULL ELSE COALESCE(kitchen_stock_type, 'CONTROLLED') END as kitchen_stock_type",
         ),
+        conn.raw("COALESCE(raw_category, '') as raw_category"),
         'source_stock_id',
         conn.raw('COALESCE(manual_tracking, 0) as manual_tracking'),
         'min_threshold',
@@ -457,6 +480,7 @@ export class SuppliersAlertsRepository extends BaseRepository {
           stock_section: string;
           stock_kind: string;
           kitchen_stock_type: 'RAW_BULK' | 'CONTROLLED' | null;
+          raw_category: string;
           source_stock_id: string | null;
           manual_tracking: number;
           min_threshold: number;
@@ -473,6 +497,7 @@ export class SuppliersAlertsRepository extends BaseRepository {
           : row.kitchen_stock_type === 'RAW_BULK'
             ? ('RAW_BULK' as const)
             : ('CONTROLLED' as const),
+      raw_category: String(row.raw_category || ''),
       source_stock_id: row.source_stock_id ? String(row.source_stock_id) : null,
       manual_tracking: Number(row.manual_tracking || 0),
     };
@@ -536,6 +561,7 @@ export class SuppliersAlertsRepository extends BaseRepository {
       unit?: string;
       stockSection?: 'KITCHEN' | 'BEVERAGE';
       kitchenStockType?: 'RAW_BULK' | 'CONTROLLED' | null;
+      rawCategory?: string;
       sourceStockId?: string | null;
       manualTracking?: boolean;
       minThreshold?: number;
@@ -553,6 +579,7 @@ export class SuppliersAlertsRepository extends BaseRepository {
       if (updates.stockSection === 'BEVERAGE') {
         patch.kitchen_stock_type = null;
         patch.source_stock_id = null;
+        patch.raw_category = '';
       }
     }
     if (updates.kitchenStockType !== undefined && updates.stockSection !== 'BEVERAGE') {
@@ -561,7 +588,12 @@ export class SuppliersAlertsRepository extends BaseRepository {
         patch.source_stock_id = null;
         patch.stock_kind = 'COMPONENT';
         patch.manual_tracking = 0;
+      } else {
+        patch.raw_category = '';
       }
+    }
+    if (updates.rawCategory !== undefined && updates.stockSection !== 'BEVERAGE') {
+      patch.raw_category = normalizeRawCategoryName(updates.rawCategory);
     }
     if (updates.sourceStockId !== undefined && updates.stockSection !== 'BEVERAGE') {
       patch.source_stock_id = updates.sourceStockId;
@@ -709,6 +741,138 @@ export class SuppliersAlertsRepository extends BaseRepository {
       .update({ deleted_at: now, updated_at: now });
 
     return affectedMenuItemIds;
+  }
+
+  async listRawStockCategories(rid: string, trx?: Knex | Knex.Transaction) {
+    const conn = this.kx(trx);
+    const rows = (await conn('stock_raw_categories')
+      .select('id', 'restaurant_id as restaurantId', 'name', 'sort_order as sortOrder')
+      .where('restaurant_id', rid)
+      .orderBy('sort_order', 'asc')
+      .orderBy('name', 'asc')) as Array<{
+      id: string;
+      restaurantId: string;
+      name: string;
+      sortOrder: number;
+    }>;
+
+    const existingNames = new Set(rows.map((r) => r.name.toLowerCase()));
+    const defaults = DEFAULT_RAW_BULK_CATEGORIES.filter(
+      (name) => !existingNames.has(name.toLowerCase()),
+    ).map((name, idx) => ({
+      id: `default_${idx}`,
+      restaurantId: rid,
+      name,
+      sortOrder: idx,
+      isDefault: true,
+    }));
+
+    const stockNamesRows = (await conn('stocks')
+      .distinct('raw_category')
+      .where('restaurant_id', rid)
+      .whereNull('deleted_at')
+      .where('kitchen_stock_type', 'RAW_BULK')
+      .whereRaw("COALESCE(raw_category, '') != ''")) as Array<{ raw_category: string }>;
+
+    const customRows = rows.map((r) => ({ ...r, isDefault: false }));
+    for (const sr of stockNamesRows) {
+      const cat = normalizeRawCategoryName(sr.raw_category);
+      if (
+        cat &&
+        !existingNames.has(cat.toLowerCase()) &&
+        !DEFAULT_RAW_BULK_CATEGORIES.some((d) => d.toLowerCase() === cat.toLowerCase())
+      ) {
+        existingNames.add(cat.toLowerCase());
+        customRows.push({
+          id: `legacy_${cat}`,
+          restaurantId: rid,
+          name: cat,
+          sortOrder: 500,
+          isDefault: false,
+        });
+      }
+    }
+
+    return [...defaults, ...customRows];
+  }
+
+  async ensureRawStockCategory(
+    rid: string,
+    rawName: string,
+    trx?: Knex | Knex.Transaction,
+  ) {
+    const cleanName = normalizeRawCategoryName(rawName);
+    if (!cleanName || cleanName.length < 2) return null;
+    const defaultIdx = DEFAULT_RAW_BULK_CATEGORIES.findIndex(
+      (d) => d.toLowerCase() === cleanName.toLowerCase(),
+    );
+    if (defaultIdx >= 0) {
+      const canonical = DEFAULT_RAW_BULK_CATEGORIES[defaultIdx];
+      return {
+        id: `default_${defaultIdx}`,
+        restaurantId: rid,
+        name: canonical,
+        sortOrder: defaultIdx,
+        isDefault: true,
+      };
+    }
+
+    const conn = this.kx(trx);
+    const existing = (await conn('stock_raw_categories')
+      .select('id', 'restaurant_id as restaurantId', 'name', 'sort_order as sortOrder')
+      .where('restaurant_id', rid)
+      .whereRaw('lower(trim(name)) = lower(trim(?))', [cleanName])
+      .first()) as
+      | { id: string; restaurantId: string; name: string; sortOrder: number }
+      | undefined;
+
+    if (existing) {
+      return { ...existing, isDefault: false };
+    }
+
+    const maxSortRow = (await conn('stock_raw_categories')
+      .where('restaurant_id', rid)
+      .max('sort_order as maxSort')
+      .first()) as { maxSort?: number | null } | undefined;
+
+    const id = generateId('rCat');
+    const now = new Date().toISOString();
+    const sortOrder = Number(maxSortRow?.maxSort ?? 99) + 1;
+    await conn('stock_raw_categories').insert({
+      id,
+      restaurant_id: rid,
+      name: cleanName,
+      sort_order: sortOrder,
+      created_at: now,
+      updated_at: now,
+    });
+    return {
+      id,
+      restaurantId: rid,
+      name: cleanName,
+      sortOrder,
+      isDefault: false,
+    };
+  }
+
+  async deleteRawStockCategory(
+    categoryId: string,
+    rid: string,
+    trx?: Knex | Knex.Transaction,
+  ) {
+    const conn = this.kx(trx);
+    const existing = (await conn('stock_raw_categories')
+      .select('id', 'name')
+      .where({ id: categoryId, restaurant_id: rid })
+      .first()) as { id: string; name: string } | undefined;
+    if (!existing) return null;
+    await conn('stocks')
+      .where({ restaurant_id: rid, raw_category: existing.name })
+      .update({ raw_category: '', updated_at: new Date().toISOString() });
+    await conn('stock_raw_categories')
+      .where({ id: categoryId, restaurant_id: rid })
+      .delete();
+    return existing;
   }
 
   async findCriticalStocks(rid: string, trx?: Knex | Knex.Transaction) {

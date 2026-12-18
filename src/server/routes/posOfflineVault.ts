@@ -5,6 +5,7 @@ import { requirePermission } from '../auth.ts';
 import { withTransaction } from '../knex.ts';
 import { consumeRateLimit } from '../rateLimit.ts';
 import { validateBody } from '../validation/validate.ts';
+import { AppError } from '../services/errors.ts';
 
 const MAX_BACKUP_BYTES = 16 * 1024 * 1024;
 const CHUNK_BYTES = 256 * 1024;
@@ -27,7 +28,7 @@ const chunkSchema = z.object({
 
 function scopeOf(req: import('express').Request) {
   const auth = req.auth;
-  if (!auth?.restaurantId || !auth.userId) throw new Error('Contexte POS absent.');
+  if (!auth?.restaurantId || !auth.userId) throw new AppError(403, 'Contexte POS absent.');
   return { restaurantId: auth.restaurantId, userId: auth.userId };
 }
 

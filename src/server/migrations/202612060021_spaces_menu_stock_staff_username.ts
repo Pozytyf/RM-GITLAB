@@ -116,14 +116,6 @@ export async function up(knex: Knex): Promise<void> {
         OR (app_current_tenant_id() IS NOT NULL AND restaurant_id = app_current_tenant_id())
       )
     `);
-    await knex.raw(`
-      DO $$ BEGIN
-        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'restomax_runtime') THEN
-          GRANT SELECT, INSERT, UPDATE, DELETE ON restaurant_spaces TO restomax_runtime;
-          GRANT SELECT, INSERT, UPDATE, DELETE ON menu_item_stock_movements TO restomax_runtime;
-        END IF;
-      END $$
-    `);
   }
 }
 

@@ -451,6 +451,7 @@ export const createStockSchema = z
     stockSection: z.enum(['KITCHEN', 'BEVERAGE']).optional(),
     stockKind: z.enum(['COMPONENT', 'PRODUCT']).optional(),
     kitchenStockType: z.enum(['RAW_BULK', 'CONTROLLED']).nullable().optional(),
+    rawCategory: z.string().trim().max(80).optional(),
     sourceStockId: z.string().trim().max(80).nullable().optional(),
     manualTracking: z.boolean().optional(),
     initialPurchase: z.boolean().optional(),
@@ -465,6 +466,16 @@ export const createStockSchema = z
 
 export const updateStockSchema = createStockSchema.partial();
 
+export const createRawStockCategorySchema = z
+  .object({
+    name: z
+      .string({ message: 'Nom de catégorie de stock brut requis.' })
+      .trim()
+      .min(2, 'Nom de catégorie requis (2 caractères min.).')
+      .max(80),
+  })
+  .strip();
+
 export const transferKitchenStockSchema = z
   .object({
     direction: z.enum(['RAW_TO_CONTROLLED', 'CONTROLLED_TO_RAW'], {
@@ -478,6 +489,9 @@ export const transferKitchenStockSchema = z
       .positive('La quantité transférée doit être strictement positive.'),
     unit: z.string().trim().min(1).max(24).optional(),
     createControlledIfMissing: z.boolean().optional(),
+    createRawIfMissing: z.boolean().optional(),
+    sourceRawCategory: z.string().trim().max(80).optional(),
+    targetRawCategory: z.string().trim().max(80).optional(),
     targetName: z.string().trim().min(2).max(120).optional(),
     targetUnit: z.string().trim().min(1).max(24).optional(),
     reason: z.string().trim().max(240).optional(),

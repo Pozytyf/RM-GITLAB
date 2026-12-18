@@ -7,6 +7,7 @@ This pull request hardens application code. Production credentials, live payment
 - `JWT_SECRET`: at least 64 cryptographically random characters. Rotate deliberately because rotation invalidates existing JWTs.
 - `APP_ENCRYPTION_KEY`: 64 hexadecimal characters (32 random bytes), unique per environment. Do not rotate until existing encrypted values have been re-encrypted with a controlled key-rotation procedure.
 - `SUPERADMIN_BOOTSTRAP_SECRET`: at least 32 random characters. Store only in the deployment secret manager; never put it in source control or client configuration.
+- `SUPERADMIN_INIT_EMAIL` / `SUPERADMIN_INIT_PASSWORD`: optional deployment-time provisioning credentials (12+ characters password in production). Executed idempotently on boot or via `npm run superadmin:ensure` only when no non-demo Super-Admin is yet initialized/locked; remove `SUPERADMIN_INIT_PASSWORD` once initial deployment completes.
 - `ALLOW_SIMULATED_PAYMENTS`: unset or `false`. The application now rejects simulated payment tokens in production-like runtimes even if this flag is accidentally `true`.
 - `PAYMENT_MODE`: use `LIVE` only after provider credentials, webhook signature verification and callback URLs have been validated.
 

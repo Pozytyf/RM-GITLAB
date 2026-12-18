@@ -216,9 +216,8 @@ export function KitchenKdsPage() {
   useEffect(() => {
     load();
     const timer = window.setInterval(() => setNowMs(Date.now()), 15000);
-    // Serverless Vercel instances do not provide a durable native WebSocket.
-    // Poll as a safety net so new kitchen tickets still arrive if Realtime is
-    // disconnected or its subscription is not authorized.
+    // Poll as a safety net so new kitchen tickets still arrive if WebSocket
+    // delivery is interrupted or disconnected.
     const pollTimer = window.setInterval(() => void load(), 10000);
     return () => {
       window.clearInterval(timer);

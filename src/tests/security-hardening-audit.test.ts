@@ -24,8 +24,11 @@ import {
   pinnedHttpsPostJson,
   updateFneSettings,
 } from '../server/services/restaurant/fneService.ts';
+import { probeHttpsGatewayReachability } from '../server/services/diagnosticsService.ts';
+import { resolveSafeBaseUrl } from '../server/controllers/authController.ts';
 import { operationsService } from '../server/services/operationsService.ts';
 import type { AuthContext } from '../server/auth.ts';
+import type { Request } from 'express';
 
 let server: http.Server;
 let basePort: number;
@@ -673,3 +676,59 @@ test('13. assertWithinRateLimit and recordRateLimitHit route through Upstash Red
     else process.env.UPSTASH_REDIS_REST_TOKEN = prevTok;
   }
 });
+
+test('14. Diagnostic HTTPS gateway probe pins DNS resolution and blocks DNS-rebinding to internal IPs', async () => {
+  const dnsStub = mock.method(dns, 'lookup', async () => [
+    { address: '169.254.169.254', family: 4 },
+  ]);
+  let httpsCalled = false;
+  const httpsStub = mock.method(
+    https,
+    'request',
+    (() => {
+      httpsCalled = true;
+      throw new Error('Should not open socket for disallowed IP');
+    }) as unknown as typeof https.request,
+  );
+
+  try {
+    const res = await probeHttpsGatewayReachability(new URL('https://rebind.gateway.example/health'));
+    assert.equal(res.reachable, false);
+    assert.equal(httpsCalled, false);
+    assert.match(res.error || '', /DNS interne|privée|refusée/i);
+  } finally {
+    dnsStub.mock.restore();
+    httpsStub.mock.restore();
+  }
+});
+
+test('15. resolveSafeBaseUrl ignores forged X-Forwarded-Host headers', () => {
+  const prevAppUrl = process.env.APP_URL;
+  const prevEnv = process.env.NODE_ENV;
+  delete process.env.APP_URL;
+  process.env.NODE_ENV = 'development';
+  try {
+    const headers: Record<string, string> = {
+      host: 'app.restomax.ci',
+      'x-forwarded-host': 'evil-phishing.example',
+      'x-forwarded-proto': 'https',
+    };
+    const fakeReq = {
+      headers,
+      secure: false,
+      get(name: string) {
+        return headers[name.toLowerCase()];
+      },
+    } as unknown as Request;
+
+    const resolved = resolveSafeBaseUrl(fakeReq);
+    assert.equal(resolved, 'https://app.restomax.ci');
+    assert.equal(resolved.includes('evil-phishing.example'), false);
+  } finally {
+    if (prevAppUrl === undefined) delete process.env.APP_URL;
+    else process.env.APP_URL = prevAppUrl;
+    if (prevEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevEnv;
+  }
+});
+

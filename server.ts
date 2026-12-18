@@ -7,6 +7,7 @@ import { createExpressApp } from './src/server/app.ts';
 import { assertJwtConfig } from './src/server/auth.ts';
 import { assertEncryptionConfig } from './src/server/secrets.ts';
 import { closeDatabase, initDatabase } from './src/server/db.ts';
+import { authService } from './src/server/services/authService.ts';
 import {
   closeClusterPubSub,
   initClusterPubSub,
@@ -61,6 +62,21 @@ async function startServer() {
     );
   }
   await initDatabase();
+  const deploySuperAdmin = await authService.ensureFirstSuperAdminAtDeploy();
+  if (deploySuperAdmin.status === 'CREATED') {
+    console.log(
+      `[Startup] Premier Super-Administrateur créé automatiquement au déploiement (${deploySuperAdmin.email}).`,
+    );
+    if (process.env.SUPERADMIN_INIT_PASSWORD) {
+      console.log(
+        '[Startup] Recommandation sécurité : retirez SUPERADMIN_INIT_PASSWORD des variables d’environnement après le premier déploiement.',
+      );
+    }
+  } else if (deploySuperAdmin.status === 'SKIPPED_NOT_CONFIGURED') {
+    console.warn(
+      '[Startup] Aucun Super-Administrateur actif détecté. Définissez SUPERADMIN_INIT_EMAIL et SUPERADMIN_INIT_PASSWORD au déploiement ou initialisez le compte via /activer-premier-super-admin.',
+    );
+  }
 
   const app = createExpressApp();
   const httpServer = http.createServer(app);

@@ -385,3 +385,196 @@ test('3. Two-step inventory flow: record physical count first, then validate sto
   });
   assert.equal(doubleValidate.status, 409);
 });
+
+async function loginAs(email: string) {
+  const login = await req('/api/auth/login', {
+    method: 'POST',
+    body: { email, password: 'RestoMax2026!' },
+  });
+  assert.equal(login.status, 200);
+  return login.data.token as string;
+}
+
+test('4. Raw bulk stock categories in transfer sheet: defaults, creation, deduplication, RBAC, classification, and tenant isolation', async () => {
+  const ownerToken = await loginOwner();
+  const waiterToken = await loginAs('serveur@lesillage.ci');
+  const otherOwnerToken = await loginAs('proprietaire@terrasse.ci');
+
+  // Default raw bulk categories are seeded / returned on initial fetch
+  const initialCatsRes = await req('/api/restaurant/stocks/raw-categories', {
+    token: ownerToken,
+  });
+  assert.equal(initialCatsRes.status, 200);
+  const initialNames = (initialCatsRes.data.rawCategories as Array<{ name: string }>).map(
+    (c) => c.name,
+  );
+  assert.ok(initialNames.includes('Volailles & Viandes'));
+  assert.ok(initialNames.includes('Riz, Céréales & Féculents'));
+
+  // Reject short category name (<2 chars)
+  const shortCat = await req('/api/restaurant/stocks/raw-categories', {
+    method: 'POST',
+    token: ownerToken,
+    body: { name: 'A' },
+  });
+  assert.equal(shortCat.status, 400);
+
+  // Enforce RBAC: waiter without stocks:write cannot create raw category
+  const waiterCreate = await req('/api/restaurant/stocks/raw-categories', {
+    method: 'POST',
+    token: waiterToken,
+    body: { name: 'Gibier & Marinades' },
+  });
+  assert.equal(waiterCreate.status, 403);
+
+  // Owner creates custom category and gets deduplicated on case-insensitive repeat
+  const createCustom = await req('/api/restaurant/stocks/raw-categories', {
+    method: 'POST',
+    token: ownerToken,
+    body: { name: '  Gibier & Marinades  ' },
+  });
+  assert.equal(createCustom.status, 201);
+  assert.equal(createCustom.data.category.name, 'Gibier & Marinades');
+  const customCatId = createCustom.data.category.id as string;
+
+  const dedupCustom = await req('/api/restaurant/stocks/raw-categories', {
+    method: 'POST',
+    token: ownerToken,
+    body: { name: 'gibier & marinades' },
+  });
+  assert.equal(dedupCustom.status, 201);
+  assert.equal(dedupCustom.data.category.id, customCatId);
+
+  // Tenant isolation: restaurant 2 does NOT see restaurant 1's custom category and cannot delete it
+  const otherCatsRes = await req('/api/restaurant/stocks/raw-categories', {
+    token: otherOwnerToken,
+  });
+  assert.equal(otherCatsRes.status, 200);
+  const otherNames = (otherCatsRes.data.rawCategories as Array<{ name: string }>).map(
+    (c) => c.name,
+  );
+  assert.equal(otherNames.includes('Gibier & Marinades'), false);
+
+  const crossDelete = await req(`/api/restaurant/stocks/raw-categories/${customCatId}`, {
+    method: 'DELETE',
+    token: otherOwnerToken,
+  });
+  assert.equal(crossDelete.status, 404);
+
+  // Creating RAW_BULK stock persists rawCategory; BEVERAGE/CONTROLLED ignore rawCategory
+  const rawBulkRes = await req('/api/restaurant/stocks', {
+    method: 'POST',
+    token: ownerToken,
+    body: {
+      name: 'Pintades fermières brutes',
+      stockSection: 'KITCHEN',
+      kitchenStockType: 'RAW_BULK',
+      rawCategory: 'Volailles & Viandes',
+      unit: 'unité',
+      quantity: 12,
+      minThreshold: 2,
+      unitCostXof: 3200,
+    },
+  });
+  assert.equal(rawBulkRes.status, 201);
+  const rawBulkId = rawBulkRes.data.id as string;
+
+  const bevRes = await req('/api/restaurant/stocks', {
+    method: 'POST',
+    token: ownerToken,
+    body: {
+      name: 'Jus ananas frais',
+      stockSection: 'BEVERAGE',
+      rawCategory: 'Volailles & Viandes',
+      unit: 'bouteille',
+      quantity: 10,
+      minThreshold: 2,
+      unitCostXof: 700,
+    },
+  });
+  assert.equal(bevRes.status, 201);
+  const bevId = bevRes.data.id as string;
+
+  const stocksAfterCreate = await req('/api/restaurant/stocks', { token: ownerToken });
+  assert.equal(stocksAfterCreate.status, 200);
+  assert.ok(Array.isArray(stocksAfterCreate.data.rawCategories));
+  const rawCreated = (
+    stocksAfterCreate.data.stocks as Array<{ id: string; rawCategory?: string }>
+  ).find((s) => s.id === rawBulkId);
+  const bevCreated = (
+    stocksAfterCreate.data.stocks as Array<{ id: string; rawCategory?: string }>
+  ).find((s) => s.id === bevId);
+  assert.equal(rawCreated?.rawCategory, 'Volailles & Viandes');
+  assert.equal(bevCreated?.rawCategory || '', '');
+
+  // Transfer RAW_TO_CONTROLLED while reclassifying source raw bulk into a brand-new category from transfer sheet
+  const transferWithReclassify = await req('/api/restaurant/stocks/kitchen-transfer', {
+    method: 'POST',
+    token: ownerToken,
+    body: {
+      sourceStockId: rawBulkId,
+      direction: 'RAW_TO_CONTROLLED',
+      quantity: 4,
+      unit: 'unité',
+      createControlledIfMissing: true,
+      sourceRawCategory: 'Volailles Fermières Premium',
+      reason: 'Sortie préparation rôtisserie',
+    },
+  });
+  assert.equal(transferWithReclassify.status, 200);
+  const controlledId = transferWithReclassify.data.targetStockId as string;
+
+  const stocksAfterReclassify = await req('/api/restaurant/stocks', { token: ownerToken });
+  const rawReclassified = (
+    stocksAfterReclassify.data.stocks as Array<{ id: string; rawCategory?: string; quantity: number }>
+  ).find((s) => s.id === rawBulkId);
+  assert.equal(rawReclassified?.rawCategory, 'Volailles Fermières Premium');
+  assert.equal(rawReclassified?.quantity, 8);
+  const catNamesAfterReclassify = (
+    stocksAfterReclassify.data.rawCategories as Array<{ name: string }>
+  ).map((c) => c.name);
+  assert.ok(catNamesAfterReclassify.includes('Volailles Fermières Premium'));
+
+  // Transfer CONTROLLED_TO_RAW with createRawIfMissing=true creates new RAW_BULK stock in selected/new category
+  const returnToNewRaw = await req('/api/restaurant/stocks/kitchen-transfer', {
+    method: 'POST',
+    token: ownerToken,
+    body: {
+      sourceStockId: controlledId,
+      direction: 'CONTROLLED_TO_RAW',
+      quantity: 1.5,
+      unit: 'unité',
+      createRawIfMissing: true,
+      targetName: 'Pintades marinées en réserve froide',
+      targetRawCategory: 'Chambre Froide Pré-assaisonnée',
+      reason: 'Stockage fin de service en nouvelle réserve brute',
+    },
+  });
+  assert.equal(returnToNewRaw.status, 200);
+  assert.equal(returnToNewRaw.data.createdRawStock, true);
+  assert.equal(returnToNewRaw.data.targetRawCategory, 'Chambre Froide Pré-assaisonnée');
+  const newRawId = returnToNewRaw.data.targetStockId as string;
+
+  const stocksAfterReturn = await req('/api/restaurant/stocks', { token: ownerToken });
+  const newRawStock = (
+    stocksAfterReturn.data.stocks as Array<{
+      id: string;
+      name: string;
+      kitchenStockType?: string;
+      rawCategory?: string;
+      quantity: number;
+    }>
+  ).find((s) => s.id === newRawId);
+  assert.equal(newRawStock?.name, 'Pintades marinées en réserve froide');
+  assert.equal(newRawStock?.kitchenStockType, 'RAW_BULK');
+  assert.equal(newRawStock?.rawCategory, 'Chambre Froide Pré-assaisonnée');
+  assert.equal(newRawStock?.quantity, 1.5);
+
+  // Owner can delete custom raw category cleanly
+  const deleteCustom = await req(`/api/restaurant/stocks/raw-categories/${customCatId}`, {
+    method: 'DELETE',
+    token: ownerToken,
+  });
+  assert.equal(deleteCustom.status, 200);
+});
+

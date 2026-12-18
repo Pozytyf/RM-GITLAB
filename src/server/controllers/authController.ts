@@ -27,7 +27,7 @@ export function resolveSafeBaseUrl(req: Request): string {
   if (isProductionRuntime) {
     throw new Error('APP_URL HTTPS doit être configurée en production.');
   }
-  const rawHost = String(req.get('x-forwarded-host') || req.get('host') || '').trim();
+  const rawHost = String(req.get('host') || '').trim();
   const safeHost = /^[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(rawHost)
     ? rawHost
     : 'localhost:3000';

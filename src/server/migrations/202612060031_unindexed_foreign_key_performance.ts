@@ -1,8 +1,8 @@
 import type { Knex } from 'knex';
 
 /**
- * Add narrow indexes for foreign-key columns identified by the Supabase
- * database advisor. These indexes reduce parent-row delete/update scans and
+ * Add narrow indexes for foreign-key columns to avoid sequential scans.
+ * These indexes reduce parent-row delete/update scans and
  * support common joins without changing row visibility or business data.
  *
  * Guard each index so the migration remains safe across supported schema

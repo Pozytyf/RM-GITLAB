@@ -38,7 +38,10 @@ npm run build
 3. Configurer les variables d'environnement décrites dans `.env.example`. En production, définissez explicitement `APP_URL` en HTTPS, `DATABASE_CLIENT=pg`, `DATABASE_URL`, `JWT_SECRET`, `APP_ENCRYPTION_KEY` et `SUPERADMIN_BOOTSTRAP_SECRET`.
 4. Définir `ENABLE_BACKGROUND_CRON=true` sur une instance persistante, ou planifier l'appel authentifié à `/api/cron/run` depuis un ordonnanceur externe.
 5. Exécuter les migrations après sauvegarde de la base et validation sur staging : `npm run migrate:latest`.
-6. Démarrer avec `npm run start`. Le serveur écoute sur `0.0.0.0` et le port fourni par `PORT` (3000 par défaut).
+6. Initialiser le premier Super-Admin s'il n'existe pas encore :
+   - **Automatique au déploiement** : définir `SUPERADMIN_INIT_EMAIL` et `SUPERADMIN_INIT_PASSWORD` (12+ caractères en production, optionnellement `SUPERADMIN_INIT_FULL_NAME` et `SUPERADMIN_INIT_PHONE`), puis lancer `npm run superadmin:ensure` ou démarrer directement le serveur (`npm run start`). L'opération est idempotente : si un Super-Admin est déjà actif ou verrouillé, elle ne fait rien. Retirer ensuite `SUPERADMIN_INIT_PASSWORD` des variables d'environnement.
+   - **Ou via l'interface web** : définir `SUPERADMIN_BOOTSTRAP_SECRET` (32+ caractères) et ouvrir `/activer-premier-super-admin` dès le premier démarrage.
+7. Démarrer avec `npm run start`. Le serveur écoute sur `0.0.0.0` et le port fourni par `PORT` (3000 par défaut).
 
 Le conteneur utilise un utilisateur non privilégié. Les fichiers de données persistants doivent être montés sur un volume adapté si des données locales sont utilisées ; en production, PostgreSQL reste la base recommandée et exigée par défaut.
 

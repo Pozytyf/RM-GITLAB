@@ -38,9 +38,18 @@ export async function up(knex: Knex): Promise<void> {
 
     await trx('users')
       .whereIn('id', foundIds)
+      .whereNotNull('tenant_id')
       .update({
         status: 'SUSPENDED',
         global_role: 'USER',
+        token_version: trx.raw('COALESCE(token_version, 1) + 1'),
+      });
+
+    await trx('users')
+      .whereIn('id', foundIds)
+      .whereNull('tenant_id')
+      .update({
+        status: 'SUSPENDED',
         token_version: trx.raw('COALESCE(token_version, 1) + 1'),
       });
   });

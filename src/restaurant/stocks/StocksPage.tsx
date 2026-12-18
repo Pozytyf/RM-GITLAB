@@ -32,6 +32,7 @@ import type {
   StocksTab,
 } from './stockTypes';
 import { StockUnitField } from './StockUnitField';
+import { RawCategorySelector } from './RawCategorySelector';
 import { StockInventoryAuditSection } from './StockInventoryAuditSection';
 import { StockPurchasesSection } from './StockPurchasesSection';
 import { StockAlertsSection } from './StockAlertsSection';
@@ -56,6 +57,7 @@ import type {
   StockAlertSettings,
   StockControlOverview,
   StockItem,
+  StockRawCategory,
   StockSection,
   StockValuationSummary,
 } from '../../types';
@@ -70,6 +72,9 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [activeTab, setActiveTab] = useState<StocksTab>(() =>
     canWriteStocks ? 'commercial' : 'raw-materials',
   );
+  const [rawCategoryFilter, setRawCategoryFilter] = useState<
+    'ALL' | 'RAW_BULK' | 'CONTROLLED' | 'PREPARATION'
+  >('ALL');
   const [sectionFilter, setSectionFilter] = useState<'ALL' | StockSection>('ALL');
   const [movementSectionFilter, setMovementSectionFilter] = useState<
     'ALL' | StockSection
@@ -77,6 +82,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [poSectionFilter, setPoSectionFilter] = useState<'ALL' | StockSection>('ALL');
 
   const [stocks, setStocks] = useState<StockItem[]>([]);
+  const [rawCategories, setRawCategories] = useState<StockRawCategory[]>([]);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [valuation, setValuation] = useState<StockValuationSummary | null>(null);
   const [controlOverview, setControlOverview] = useState<StockControlOverview | null>(null);
@@ -105,6 +111,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
       | 'CONTROLLED_COMPONENT'
       | 'PREP_INGREDIENT'
       | 'SELLABLE_PRODUCT';
+    rawCategory: string;
     priceXof: number;
     quantity: number;
     minThreshold: number;
@@ -118,6 +125,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
     unit: 'kg',
     stockSection: 'KITCHEN',
     stockCategoryMode: 'CONTROLLED_COMPONENT',
+    rawCategory: '',
     priceXof: 0,
     quantity: 10,
     minThreshold: 5,
@@ -138,6 +146,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
     supplierName: '',
     manualTracking: false,
     kitchenStockType: 'CONTROLLED',
+    rawCategory: '',
   });
   const [confirmDeleteStockId, setConfirmDeleteStockId] = useState<string | null>(
     null,
@@ -152,6 +161,10 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
     unit: 'kg',
     reason: '',
     createControlledIfMissing: true,
+    createRawIfMissing: false,
+    rawCategory: '',
+    rawCategoryFilter: 'ALL',
+    newRawStockName: '',
   });
   const [savingTransfer, setSavingTransfer] = useState(false);
 
@@ -201,6 +214,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
         stocks: StockItem[];
         movements: MovementRow[];
         valuation?: StockValuationSummary;
+        rawCategories?: StockRawCategory[];
       }>('/api/restaurant/stocks'),
       apiFetch<{ items: MenuItem[] }>('/api/restaurant/menu'),
       canWriteStocks
@@ -226,6 +240,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
     ])
       .then(([s, m, a, po, cnt, scs]) => {
         setStocks(s.stocks);
+        setRawCategories(s.rawCategories ?? []);
         setValuation(s.valuation ?? null);
         setMovements(s.movements);
         setMenuItems(m.items || []);
@@ -270,6 +285,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
               ? 'BEVERAGE'
               : 'KITCHEN',
       stockCategoryMode: mode,
+      rawCategory: '',
       priceXof: 0,
       quantity: 10,
       minThreshold: 5,
@@ -280,6 +296,24 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
       sourceStockId: '',
     });
     setShowAdd(true);
+  };
+
+  const handleCreateRawCategory = async (name: string): Promise<string | null> => {
+    try {
+      const res = await apiFetch<{
+        category: StockRawCategory;
+        rawCategories: StockRawCategory[];
+      }>('/api/restaurant/stocks/raw-categories', {
+        method: 'POST',
+        body: JSON.stringify({ name }),
+      });
+      setRawCategories(res.rawCategories);
+      notify(`Catégorie de stock brut « ${res.category.name} » prête.`, 'success');
+      return res.category.name;
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t('menu.errorGeneric'), 'error');
+      return null;
+    }
   };
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -305,6 +339,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
           stockSection: isRawBulk ? 'KITCHEN' : newStock.stockSection,
           stockKind,
           kitchenStockType,
+          rawCategory: isRawBulk ? newStock.rawCategory : '',
           sourceStockId:
             kitchenStockType === 'CONTROLLED' && newStock.sourceStockId
               ? newStock.sourceStockId
@@ -349,6 +384,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
         sec === 'BEVERAGE' || st.stockKind === 'PRODUCT'
           ? null
           : st.kitchenStockType || 'CONTROLLED',
+      rawCategory: st.rawCategory || '',
     });
   };
 
@@ -426,7 +462,26 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
           ? 'Dotation confection repas du jour'
           : 'Retour surplus fin de service vers stock brut',
       createControlledIfMissing: direction === 'RAW_TO_CONTROLLED',
+      createRawIfMissing: false,
+      rawCategory: st.kitchenStockType === 'RAW_BULK' ? st.rawCategory || '' : '',
+      rawCategoryFilter: 'ALL',
+      newRawStockName: '',
     });
+  };
+
+  const openTransferSheet = () => {
+    const firstRaw =
+      kitchenRawBulkStocks.find((s) => s.quantity > 0) || kitchenRawBulkStocks[0];
+    if (firstRaw) {
+      openTransferModal(firstRaw, 'RAW_TO_CONTROLLED');
+      return;
+    }
+    const firstControlled = controlledStocks.find(
+      (s) => (s.stockSection || 'KITCHEN') === 'KITCHEN',
+    );
+    if (firstControlled) {
+      openTransferModal(firstControlled, 'CONTROLLED_TO_RAW');
+    }
   };
 
   const handleKitchenTransfer = async (e: React.FormEvent) => {
@@ -436,7 +491,10 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
     try {
       const payload = {
         sourceStockId: transferTarget.id,
-        targetStockId: transferForm.targetStockId || undefined,
+        targetStockId:
+          transferForm.direction === 'CONTROLLED_TO_RAW' && transferForm.createRawIfMissing
+            ? undefined
+            : transferForm.targetStockId || undefined,
         direction: transferForm.direction,
         quantity: transferForm.quantity,
         unit: transferForm.unit || transferTarget.unit,
@@ -447,6 +505,26 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
             : 'Remise surplus vers stock brut'),
         createControlledIfMissing:
           transferForm.direction === 'RAW_TO_CONTROLLED' && !transferForm.targetStockId,
+        createRawIfMissing:
+          transferForm.direction === 'CONTROLLED_TO_RAW' && transferForm.createRawIfMissing,
+        sourceRawCategory:
+          transferForm.direction === 'RAW_TO_CONTROLLED'
+            ? transferForm.rawCategory
+            : undefined,
+        targetRawCategory:
+          transferForm.direction === 'CONTROLLED_TO_RAW'
+            ? transferForm.createRawIfMissing
+              ? transferForm.rawCategory
+              : transferForm.rawCategoryFilter !== 'ALL'
+                ? transferForm.rawCategoryFilter
+                : undefined
+            : undefined,
+        targetName:
+          transferForm.direction === 'CONTROLLED_TO_RAW' &&
+          transferForm.createRawIfMissing &&
+          transferForm.newRawStockName.trim().length >= 2
+            ? transferForm.newRawStockName.trim()
+            : undefined,
       };
       const res = await apiFetch<{
         targetStockName: string;
@@ -1132,6 +1210,17 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
           <option value="BEVERAGE">{t('stocks.sectionBeverage')}</option>
         </select>
       </div>
+      {newStock.stockCategoryMode === 'RAW_BULK_KITCHEN' && (
+        <div className="sm:col-span-2">
+          <RawCategorySelector
+            value={newStock.rawCategory}
+            onChange={(rawCategory) => setNewStock({ ...newStock, rawCategory })}
+            rawCategories={rawCategories}
+            onCreateCategory={handleCreateRawCategory}
+            testIdPrefix="new-stock-raw-category"
+          />
+        </div>
+      )}
       {newStock.stockCategoryMode === 'CONTROLLED_COMPONENT' &&
         newStock.stockSection === 'KITCHEN' &&
         kitchenRawBulkStocks.length > 0 && (
@@ -1149,6 +1238,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
               <option value="">Aucun stock brut rattaché pour l’instant</option>
               {kitchenRawBulkStocks.map((rb) => (
                 <option key={rb.id} value={rb.id}>
+                  {rb.rawCategory ? `[${rb.rawCategory}] ` : ''}
                   {rb.name} ({rb.quantity} {rb.unit})
                 </option>
               ))}
@@ -1311,72 +1401,129 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
           testId="stocks-loading-skeleton"
         />
       ) : (
-        <div className="space-y-5" data-testid="stock-management-workspace">
+        <div className="space-y-3.5" data-testid="stock-management-workspace">
           {loadError && <LoadErrorBanner message={loadError} onRetry={load} />}
 
-          {/* Top KPI strip: single clean row, zero nesting */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="rounded-xl border border-[var(--rm-border)] bg-[var(--rm-surface)] p-4">
-              <p className="text-xs text-[var(--rm-ink-muted)]">
-                Plats & Boissons (Prêts à vendre)
-              </p>
-              <p className="mt-1 text-2xl font-bold text-[var(--rm-ink)] tabular-nums">
-                {commercialCount}
-              </p>
-              <p className="text-xs text-[var(--rm-ink-muted)] tabular-nums">
+          {/* Compact interactive overview & quick-jump strip */}
+          <div className="rounded-xl border border-[var(--rm-border)] bg-[var(--rm-surface)] grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--rm-border-subtle)] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('commercial');
+                setShowAdd(false);
+              }}
+              className={`px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
+                activeTab === 'commercial'
+                  ? 'bg-[#182333]/5 dark:bg-[#FF8738]/10'
+                  : 'hover:bg-[var(--rm-surface-hover)]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-[var(--rm-ink-muted)] truncate">
+                  Plats & Boissons
+                </span>
+                <span className="text-base font-bold text-[var(--rm-ink)] tabular-nums">
+                  {commercialCount}
+                </span>
+              </div>
+              <p className="text-[11px] text-[var(--rm-ink-muted)] tabular-nums truncate mt-0.5">
                 {commercialAlertsCount} alerte(s)
                 {canWriteStocks ? ` · ${formatFcfa(commercialValueXof)}` : ''}
               </p>
-            </div>
+            </button>
 
-            <div className="rounded-xl border border-[var(--rm-border)] bg-[var(--rm-surface)] p-4">
-              <p className="text-xs text-[var(--rm-ink-muted)]">
-                Stock brut cuisine · Global
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('raw-materials');
+                setRawCategoryFilter('RAW_BULK');
+                setSectionFilter('ALL');
+                setShowAdd(false);
+              }}
+              className={`px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
+                activeTab === 'raw-materials' && rawCategoryFilter === 'RAW_BULK'
+                  ? 'bg-[#182333]/5 dark:bg-[#FF8738]/10'
+                  : 'hover:bg-[var(--rm-surface-hover)]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-[var(--rm-ink-muted)] truncate">
+                  Stock brut cuisine
+                </span>
+                <span className="text-base font-bold text-[var(--rm-ink)] tabular-nums">
+                  {kitchenRawBulkStocks.length}
+                </span>
+              </div>
+              <p className="text-[11px] text-[var(--rm-ink-muted)] tabular-nums truncate mt-0.5">
+                {canWriteStocks ? formatFcfa(kitchenRawBulkValueXof) : 'Réserve globale'} · Non lié aux plats
               </p>
-              <p className="mt-1 text-2xl font-bold text-[var(--rm-ink)] tabular-nums">
-                {kitchenRawBulkStocks.length}
-              </p>
-              <p className="text-xs text-[var(--rm-ink-muted)] tabular-nums">
-                {canWriteStocks ? `${formatFcfa(kitchenRawBulkValueXof)} · ` : ''}
-                Réserve non liée aux plats
-              </p>
-            </div>
+            </button>
 
-            <div className="rounded-xl border border-[var(--rm-border)] bg-[var(--rm-surface)] p-4">
-              <p className="text-xs text-[var(--rm-ink-muted)]">
-                Stock contrôlé · Repas du jour
-              </p>
-              <p className="mt-1 text-2xl font-bold text-[var(--rm-ink)] tabular-nums">
-                {controlledStocks.length}
-              </p>
-              <p className="text-xs text-[var(--rm-ink-muted)] tabular-nums">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('raw-materials');
+                setRawCategoryFilter('CONTROLLED');
+                setSectionFilter('ALL');
+                setShowAdd(false);
+              }}
+              className={`px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
+                activeTab === 'raw-materials' && rawCategoryFilter === 'CONTROLLED'
+                  ? 'bg-[#182333]/5 dark:bg-[#FF8738]/10'
+                  : 'hover:bg-[var(--rm-surface-hover)]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-[var(--rm-ink-muted)] truncate">
+                  Stock contrôlé
+                </span>
+                <span className="text-base font-bold text-[var(--rm-ink)] tabular-nums">
+                  {controlledStocks.length}
+                </span>
+              </div>
+              <p className="text-[11px] text-[var(--rm-ink-muted)] tabular-nums truncate mt-0.5">
                 {canWriteStocks ? `${formatFcfa(controlledValueXof)} · ` : ''}
-                {rawAlertsCount} alerte(s) · déduit auto
+                {rawAlertsCount} alerte(s) · Déduit auto
               </p>
-            </div>
+            </button>
 
-            <div className="rounded-xl border border-[var(--rm-border)] bg-[var(--rm-surface)] p-4">
-              <p className="text-xs text-[var(--rm-ink-muted)]">
-                Ingrédients prép. ({prepStocks.length})
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('raw-materials');
+                setRawCategoryFilter('PREPARATION');
+                setSectionFilter('ALL');
+                setShowAdd(false);
+              }}
+              className={`px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
+                activeTab === 'raw-materials' && rawCategoryFilter === 'PREPARATION'
+                  ? 'bg-[#182333]/5 dark:bg-[#FF8738]/10'
+                  : 'hover:bg-[var(--rm-surface-hover)]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-[var(--rm-ink-muted)] truncate">
+                  Prép. ({prepStocks.length}) & Total
+                </span>
+                <span className="text-base font-bold text-[#FF8738] tabular-nums">
+                  {canWriteStocks ? formatFcfa(rawTotalValueXof) : `${prepStocks.length} réf.`}
+                </span>
+              </div>
+              <p className="text-[11px] text-[var(--rm-ink-muted)] tabular-nums truncate mt-0.5">
+                Prép. manuelle : {canWriteStocks ? formatFcfa(prepValueXof) : `${prepStocks.length} réf.`}
               </p>
-              <p className="mt-1 text-2xl font-bold text-[var(--rm-ink)] tabular-nums">
-                {canWriteStocks ? formatFcfa(rawTotalValueXof) : `${prepStocks.length} réf.`}
-              </p>
-              <p className="text-xs text-[var(--rm-ink-muted)] tabular-nums">
-                Total matières · {canWriteStocks ? formatFcfa(prepValueXof) : 'Ajustement manuel'}
-              </p>
-            </div>
+            </button>
           </div>
 
           {/* Critical banner outside Mouvements & Inventaire tab: slim 1-line link */}
           {activeTab !== 'movements-counts' &&
             criticalItems.length > 0 &&
             !showAlertConfig && (
-              <div className="rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/25 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/25 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="inline-flex items-center gap-2 font-semibold text-[var(--rm-ink)]">
-                  <AlertTriangle className="w-4 h-4 text-[#E05252] shrink-0" />
+                  <AlertTriangle className="w-3.5 h-3.5 text-[#E05252] shrink-0" />
                   <span>
-                    {criticalItems.length} article(s) sous le seuil critique :{' '}
+                    {criticalItems.length} critique(s) :{' '}
                     <span className="font-normal text-[var(--rm-ink-muted)]">
                       {criticalItems
                         .slice(0, 4)
@@ -1393,7 +1540,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
                   onClick={() => setActiveTab('movements-counts')}
                   className="font-semibold text-[#E05252] hover:underline cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  Gérer alertes & inventaire →
+                  Alertes & inventaire →
                 </button>
               </div>
             )}
@@ -1417,7 +1564,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
             />
           )}
 
-          {/* 4 Flat Top-Level Tabs — zero nested tab bars */}
+          {/* Top-Level Navigation Bar */}
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="inline-flex items-center p-1 rounded-xl bg-[var(--rm-surface)] border border-[var(--rm-border)] gap-1 overflow-x-auto max-w-full">
               <button
@@ -1427,7 +1574,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
                   setActiveTab('commercial');
                   setShowAdd(false);
                 }}
-                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                   activeTab === 'commercial'
                     ? 'bg-[#182333] dark:bg-[#FF8738] text-white'
                     : 'text-[var(--rm-ink-muted)] hover:text-[var(--rm-ink)]'
@@ -1444,7 +1591,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
                   setActiveTab('raw-materials');
                   setShowAdd(false);
                 }}
-                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                   activeTab === 'raw-materials'
                     ? 'bg-[#182333] dark:bg-[#FF8738] text-white'
                     : 'text-[var(--rm-ink-muted)] hover:text-[var(--rm-ink)]'
@@ -1461,7 +1608,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
                   setActiveTab('control-sessions');
                   setShowAdd(false);
                 }}
-                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                   activeTab === 'control-sessions'
                     ? 'bg-[#182333] dark:bg-[#FF8738] text-white'
                     : 'text-[var(--rm-ink-muted)] hover:text-[var(--rm-ink)]'
@@ -1481,7 +1628,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
                     setActiveTab('purchases');
                     setShowAdd(false);
                   }}
-                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                     activeTab === 'purchases'
                       ? 'bg-[#182333] dark:bg-[#FF8738] text-white'
                       : 'text-[var(--rm-ink-muted)] hover:text-[var(--rm-ink)]'
@@ -1499,7 +1646,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
                   setActiveTab('movements-counts');
                   setShowAdd(false);
                 }}
-                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                   activeTab === 'movements-counts'
                     ? 'bg-[#182333] dark:bg-[#FF8738] text-white'
                     : 'text-[var(--rm-ink-muted)] hover:text-[var(--rm-ink)]'
@@ -1516,7 +1663,7 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
             <button
               type="button"
               onClick={load}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--rm-border)] bg-[var(--rm-surface)] px-3 py-2 text-xs font-semibold text-[var(--rm-ink-muted)] hover:text-[var(--rm-ink)] cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--rm-border)] bg-[var(--rm-surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--rm-ink-muted)] hover:text-[var(--rm-ink)] cursor-pointer whitespace-nowrap shrink-0"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>Actualiser</span>
@@ -1539,10 +1686,14 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
               rawMaterials={rawMaterials}
               commercialValueXof={commercialValueXof}
               valuation={valuation}
+              rawCategories={rawCategories}
+              categoryFilter={rawCategoryFilter}
+              setCategoryFilter={setRawCategoryFilter}
               sectionFilter={sectionFilter}
               setSectionFilter={setSectionFilter}
               actions={rowActions}
               onOpenAddRaw={(defaultMode) => openAddFormWithMode(defaultMode)}
+              onOpenTransferSheet={openTransferSheet}
               addFormSlot={inlineAddForm}
             />
           )}
@@ -1554,6 +1705,8 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
               controlledKitchenStocks={controlledStocks.filter(
                 (s) => (s.stockSection || 'KITCHEN') === 'KITCHEN',
               )}
+              rawCategories={rawCategories}
+              onCreateRawCategory={handleCreateRawCategory}
               canWriteStocks={canWriteStocks}
               onReload={load}
             />
@@ -1878,9 +2031,19 @@ export function StocksPage({ embedded = false }: { embedded?: boolean } = {}) {
         transferTarget={transferTarget}
         transferForm={transferForm}
         setTransferForm={setTransferForm}
+        onChangeTransferTarget={(st) =>
+          openTransferModal(
+            st,
+            st.kitchenStockType === 'RAW_BULK'
+              ? 'RAW_TO_CONTROLLED'
+              : 'CONTROLLED_TO_RAW',
+          )
+        }
         kitchenComponentStocks={rawMaterials.filter(
           (s) => (s.stockSection || 'KITCHEN') === 'KITCHEN',
         )}
+        rawCategories={rawCategories}
+        onCreateRawCategory={handleCreateRawCategory}
         savingTransfer={savingTransfer}
         onCloseTransfer={() => setTransferTarget(null)}
         onTransfer={handleKitchenTransfer}

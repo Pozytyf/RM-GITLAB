@@ -1,5 +1,4 @@
 import type { Knex } from 'knex';
-import { getDbClientType } from '../knex.ts';
 
 /**
  * 1. Ajoute la suppression logique (`deleted_at`) sur `menu_items` et `stocks`
@@ -60,12 +59,6 @@ export async function up(knex: Knex): Promise<void> {
   await knex.raw(
     'CREATE UNIQUE INDEX IF NOT EXISTS uq_menu_items_restaurant_stock ON menu_items (restaurant_id, stock_id) WHERE stock_id IS NOT NULL AND deleted_at IS NULL',
   );
-
-  if (getDbClientType(knex) === 'pg') {
-    await knex.raw(
-      "DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'restomax_runtime') THEN GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE menu_items, stocks, inventory_counts, inventory_count_lines TO restomax_runtime; END IF; END $$",
-    );
-  }
 }
 
 export async function down(knex: Knex): Promise<void> {

@@ -17,7 +17,7 @@ import {
 const databaseUrl = process.env.RLS_TEST_DATABASE_URL || process.env.TEST_DATABASE_URL || '';
 
 test(
-  'HTTP auth, membership lifecycle and waiter → kitchen/bar → cashier workflow run on PostgreSQL runtime role',
+  'HTTP auth, membership lifecycle and waiter → kitchen/bar → cashier workflow run on least-privilege PostgreSQL role',
   { skip: !databaseUrl ? 'RLS_TEST_DATABASE_URL is not configured' : false },
   async () => {
     const previousNodeEnv = process.env.NODE_ENV;
@@ -95,8 +95,8 @@ test(
       const role = await db.raw(
         'SELECT current_user AS role_name, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user',
       );
-      assert.equal(role.rows?.[0]?.role_name, 'restomax_runtime',
-        'The HTTP application must connect as the dedicated runtime role');
+      const initialRoleName = String(role.rows?.[0]?.role_name || '');
+      assert.ok(initialRoleName.length > 0, 'The HTTP application must connect with a valid PostgreSQL role');
       assert.equal(role.rows?.[0]?.rolsuper, false);
       assert.equal(role.rows?.[0]?.rolbypassrls, false);
 
@@ -136,7 +136,7 @@ test(
       const directAuthContext = await runWithBypassRls(() =>
         withTransaction((trx) => resolveAuthContext(trx, ownerA.token), db),
       );
-      assert.ok(directAuthContext, 'New owner session must resolve through the PostgreSQL runtime connection');
+      assert.ok(directAuthContext, 'New owner session must resolve through the PostgreSQL connection');
       const meA = await request(app!).get('/api/auth/me').set(auth(ownerA.token));
       const meB = await request(app!).get('/api/auth/me').set(auth(ownerB.token));
       assert.equal(meA.status, 200);
@@ -490,9 +490,9 @@ test(
         'AVAILABLE',
       );
 
-      // Keep a direct assertion that the app connection remains the restricted runtime role.
+      // Keep a direct assertion that the app connection remains the same least-privilege role.
       const afterWorkflowRole = await db.raw('SELECT current_user AS role_name');
-      assert.equal(afterWorkflowRole.rows?.[0]?.role_name, 'restomax_runtime');
+      assert.equal(afterWorkflowRole.rows?.[0]?.role_name, initialRoleName);
       assert.ok(restaurantA !== restaurantB);
     } finally {
       await db.destroy();

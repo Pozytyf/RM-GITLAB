@@ -11,6 +11,7 @@ import {
 } from '../mailer.ts';
 import { isDisallowedInternalHost } from '../printerRelay.ts';
 import { convertStockUnit, roundStockQty } from '../../../shared/stockUnits.ts';
+import { normalizeRawCategoryName } from '../../../shared/stockCategories.ts';
 import { assertTenantId } from './shared.ts';
 import { enqueueFailedEmail } from '../emailQueueService.ts';
 import { autoPostOperationalSourceInTx } from './accountingService.ts';
@@ -30,7 +31,72 @@ async function resolveStockAlertRecipients(
 }
 
 export async function getStocks(rid: string) {
-  return restaurantRepository.findStocksAndMovements(rid);
+  const [data, rawCategories] = await Promise.all([
+    restaurantRepository.findStocksAndMovements(rid),
+    restaurantRepository.listRawStockCategories(rid),
+  ]);
+  return { ...data, rawCategories };
+}
+
+export async function listRawStockCategories(rid: string) {
+  assertTenantId(rid);
+  return restaurantRepository.listRawStockCategories(rid);
+}
+
+export async function createRawStockCategory(
+  auth: AuthContext,
+  body: Record<string, unknown>,
+) {
+  const rid = auth.restaurantId!;
+  assertTenantId(rid);
+  const cleanName = normalizeRawCategoryName(body?.name);
+  if (cleanName.length < 2) {
+    throw new AppError(400, 'Nom de catégorie de stock brut requis (2 caractères min.).');
+  }
+  const result = await withTransaction(async (trx) => {
+    const category = await restaurantRepository.ensureRawStockCategory(rid, cleanName, trx);
+    if (!category) {
+      throw new AppError(400, 'Nom de catégorie de stock brut invalide.');
+    }
+    await recordAudit(trx, {
+      actorUserId: auth.userId,
+      actorEmail: auth.email,
+      actorRole: auth.role,
+      restaurantId: rid,
+      action: 'RAW_STOCK_CATEGORY_CREATED',
+      targetType: 'STOCK_RAW_CATEGORY',
+      targetId: category.id,
+      details: `Catégorie stock brut créée/confirmée : ${category.name}`,
+    });
+    const rawCategories = await restaurantRepository.listRawStockCategories(rid, trx);
+    return { category, rawCategories };
+  });
+  broadcastRestaurantEvent(rid, 'stock:updated', { rawCategoryId: result.category.id });
+  return result;
+}
+
+export async function deleteRawStockCategory(auth: AuthContext, categoryId: string) {
+  const rid = auth.restaurantId!;
+  assertTenantId(rid);
+  const deleted = await withTransaction(async (trx) => {
+    const removed = await restaurantRepository.deleteRawStockCategory(categoryId, rid, trx);
+    if (!removed) {
+      throw new AppError(404, 'Catégorie de stock brut introuvable ou protégée.');
+    }
+    await recordAudit(trx, {
+      actorUserId: auth.userId,
+      actorEmail: auth.email,
+      actorRole: auth.role,
+      restaurantId: rid,
+      action: 'RAW_STOCK_CATEGORY_DELETED',
+      targetType: 'STOCK_RAW_CATEGORY',
+      targetId: removed.id,
+      details: `Catégorie stock brut supprimée : ${removed.name}`,
+    });
+    return removed;
+  });
+  broadcastRestaurantEvent(rid, 'stock:updated', { rawCategoryId: deleted.id });
+  return { ok: true };
 }
 
 export async function dispatchCriticalStockAlert(params: {
@@ -171,6 +237,7 @@ export async function createStockItem(auth: AuthContext, body: Record<string, un
     stockSection,
     stockKind,
     kitchenStockType,
+    rawCategory,
     sourceStockId,
     manualTracking,
     initialPurchase,
@@ -240,6 +307,11 @@ export async function createStockItem(auth: AuthContext, body: Record<string, un
       ? Math.round(Number(priceXof))
       : undefined;
 
+  const cleanRawCategory =
+    cleanSection === 'KITCHEN' && resolvedKitchenType === 'RAW_BULK'
+      ? normalizeRawCategoryName(rawCategory)
+      : '';
+
   const id = await withTransaction(async (trx) => {
     if (cleanSourceStockId) {
       const parentStock = await restaurantRepository.findStockById(cleanSourceStockId, rid, trx);
@@ -254,6 +326,9 @@ export async function createStockItem(auth: AuthContext, body: Record<string, un
         );
       }
     }
+    if (cleanRawCategory) {
+      await restaurantRepository.ensureRawStockCategory(rid, cleanRawCategory, trx);
+    }
     return restaurantRepository.createStockItem(
       {
         rid,
@@ -262,6 +337,7 @@ export async function createStockItem(auth: AuthContext, body: Record<string, un
         stockSection: cleanSection,
         stockKind: resolvedKind,
         kitchenStockType: resolvedKitchenType,
+        rawCategory: cleanRawCategory,
         sourceStockId: cleanSourceStockId,
         manualTracking: resolvedKitchenType === 'RAW_BULK' ? false : Boolean(manualTracking),
         initialPurchase: Boolean(initialPurchase),
@@ -482,6 +558,7 @@ export async function updateStockItem(
     unit,
     stockSection,
     kitchenStockType,
+    rawCategory,
     sourceStockId,
     manualTracking,
     minThreshold,
@@ -574,11 +651,26 @@ export async function updateStockItem(
     }
   }
 
+  const effectiveKitchenType =
+    effectiveSection === 'BEVERAGE'
+      ? null
+      : (nextKitchenType ?? existing.kitchen_stock_type ?? 'CONTROLLED');
+  const cleanRawCategory =
+    rawCategory !== undefined
+      ? effectiveSection === 'KITCHEN' && effectiveKitchenType === 'RAW_BULK'
+        ? normalizeRawCategoryName(rawCategory)
+        : ''
+      : undefined;
+  if (cleanRawCategory) {
+    await restaurantRepository.ensureRawStockCategory(rid, cleanRawCategory);
+  }
+
   await restaurantRepository.updateStockItem(stockId, rid, {
     name: cleanName,
     unit: cleanUnit,
     stockSection: nextSection,
     kitchenStockType: nextKitchenType,
+    rawCategory: cleanRawCategory,
     sourceStockId: cleanSourceStockId,
     manualTracking: typeof manualTracking === 'boolean' ? manualTracking : undefined,
     minThreshold: parsedThreshold,
@@ -680,6 +772,15 @@ export async function transferKitchenStock(
     typeof body?.targetUnit === 'string' && body.targetUnit.trim()
       ? body.targetUnit.trim().slice(0, 24)
       : '';
+  const sourceRawCategoryInput =
+    typeof body?.sourceRawCategory === 'string'
+      ? normalizeRawCategoryName(body.sourceRawCategory)
+      : undefined;
+  const targetRawCategoryInput =
+    typeof body?.targetRawCategory === 'string'
+      ? normalizeRawCategoryName(body.targetRawCategory)
+      : undefined;
+  const createRawIfMissing = Boolean(body?.createRawIfMissing);
 
   const lowAlertsToSend: Array<{
     stockId: string;
@@ -714,13 +815,72 @@ export async function transferKitchenStock(
       );
     }
 
+    if (direction === 'RAW_TO_CONTROLLED' && sourceRawCategoryInput !== undefined) {
+      if (sourceRawCategoryInput) {
+        await restaurantRepository.ensureRawStockCategory(rid, sourceRawCategoryInput, trx);
+      }
+      await restaurantRepository.updateStockItem(
+        sourcePeek.id,
+        rid,
+        { rawCategory: sourceRawCategoryInput },
+        trx,
+      );
+    }
+
     let resolvedTargetId = requestedTargetId;
     let createdControlledStock = false;
+    let createdRawStock = false;
 
     if (!resolvedTargetId && direction === 'CONTROLLED_TO_RAW') {
-      resolvedTargetId = sourcePeek.source_stock_id || null;
-      if (!resolvedTargetId) {
-        throw new AppError(400, 'Sélectionnez le stock brut cuisine de destination.');
+      if (!createRawIfMissing && sourcePeek.source_stock_id) {
+        resolvedTargetId = sourcePeek.source_stock_id;
+      } else if (createRawIfMissing) {
+        const effectiveUnit = requestedTransferUnit || sourcePeek.unit;
+        const srcConvCheck = convertStockUnit(cleanQty, effectiveUnit, sourcePeek.unit);
+        if ('error' in srcConvCheck) {
+          throw new AppError(400, srcConvCheck.error);
+        }
+        const targetUnit = requestedTargetUnit || sourcePeek.unit;
+        const unitCheck = convertStockUnit(cleanQty, effectiveUnit, targetUnit);
+        if ('error' in unitCheck) {
+          throw new AppError(400, unitCheck.error);
+        }
+        const computedUnitCost =
+          unitCheck.quantity > 0
+            ? Math.max(
+                0,
+                Math.round(
+                  (srcConvCheck.quantity * Number(sourcePeek.unit_cost_xof || 0)) /
+                    unitCheck.quantity,
+                ),
+              )
+            : Number(sourcePeek.unit_cost_xof || 0);
+        const cleanTargetCat = targetRawCategoryInput || '';
+        if (cleanTargetCat) {
+          await restaurantRepository.ensureRawStockCategory(rid, cleanTargetCat, trx);
+        }
+        const baseCleanName = sourcePeek.name.replace(/\s*\((Contrôlé|Cuisine du jour)\)\s*$/i, '').trim();
+        resolvedTargetId = await restaurantRepository.createStockItem(
+          {
+            rid,
+            name: requestedTargetName || `${baseCleanName || sourcePeek.name} (Stock brut)`,
+            unit: targetUnit,
+            stockSection: 'KITCHEN',
+            stockKind: 'COMPONENT',
+            kitchenStockType: 'RAW_BULK',
+            rawCategory: cleanTargetCat,
+            manualTracking: false,
+            quantity: 0,
+            minThreshold: 0,
+            unitCostXof: computedUnitCost,
+            supplierName: sourcePeek.supplier_name || '',
+            userId: auth.userId,
+          },
+          trx,
+        );
+        createdRawStock = true;
+      } else {
+        throw new AppError(400, 'Sélectionnez le stock brut cuisine de destination ou créez-en un.');
       }
     }
 
@@ -882,6 +1042,27 @@ export async function transferKitchenStock(
         trx,
       );
     }
+    if (direction === 'CONTROLLED_TO_RAW') {
+      if (targetRawCategoryInput !== undefined && !createdRawStock) {
+        if (targetRawCategoryInput) {
+          await restaurantRepository.ensureRawStockCategory(rid, targetRawCategoryInput, trx);
+        }
+        await restaurantRepository.updateStockItem(
+          target.id,
+          rid,
+          { rawCategory: targetRawCategoryInput },
+          trx,
+        );
+      }
+      if (!source.source_stock_id) {
+        await restaurantRepository.updateStockItem(
+          source.id,
+          rid,
+          { sourceStockId: target.id },
+          trx,
+        );
+      }
+    }
 
     if (nextSourceQty <= Number(source.min_threshold) && nextSourceQty !== sourceQty) {
       lowAlertsToSend.push({
@@ -923,6 +1104,11 @@ export async function transferKitchenStock(
       transferredTargetQty: targetDelta,
       targetAddedQty: targetDelta,
       createdControlledStock,
+      createdRawStock,
+      targetRawCategory:
+        direction === 'CONTROLLED_TO_RAW'
+          ? (targetRawCategoryInput ?? target.raw_category)
+          : undefined,
     };
   });
 

@@ -40,7 +40,9 @@ import {
   normalizePaymentProvider,
   validateGatewayApiUrl,
 } from './paymentGatewayService.ts';
-import { isLocalDevelopmentRuntime } from '../runtime.ts';
+function isLocalDevEnv(): boolean {
+  return process.env.NODE_ENV === 'development';
+}
 
 const PLATFORM_SETTINGS_ALLOWED_KEYS = new Set([
   'contact_email',
@@ -320,7 +322,7 @@ export class SuperadminService extends BaseService<SuperadminRepository> {
       planCode: plan.code,
       emailStatus: emailResult.status,
       ownerActivationPath,
-      ...(isLocalDevelopmentRuntime() &&
+      ...(isLocalDevEnv() &&
       !isEnvSmtpConfigured() &&
       !isSmtpAvailable(smtpConfig)
         ? {
@@ -411,7 +413,7 @@ export class SuperadminService extends BaseService<SuperadminRepository> {
       emailStatus: emailResult.status,
       ownerEmail,
       ownerActivationPath,
-      ...(isLocalDevelopmentRuntime() &&
+      ...(isLocalDevEnv() &&
       !isEnvSmtpConfigured() &&
       !isSmtpAvailable(smtpConfig)
         ? { previewOwnerActivationToken: rawInviteCode }
@@ -1025,7 +1027,7 @@ export class SuperadminService extends BaseService<SuperadminRepository> {
     return {
       ok: true,
       emailStatus: emailResult.status,
-      ...(isLocalDevelopmentRuntime() &&
+      ...(isLocalDevEnv() &&
       !isEnvSmtpConfigured() &&
       !isSmtpAvailable(smtpConfig)
         ? { previewResetToken: rawToken }

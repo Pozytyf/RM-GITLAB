@@ -47,6 +47,7 @@ import * as m045 from '../migrations/202612170040_stock_hierarchy_and_catalog_so
 import * as m046 from '../migrations/202612170041_revoke_seeded_demo_accounts.ts';
 import * as m047 from '../migrations/202612170100_stock_control_sessions.ts';
 import * as m048 from '../migrations/202612170101_pos_offline_vault_backups.ts';
+import * as m049 from '../migrations/202612180100_stock_raw_categories.ts';
 
 export const STATIC_MIGRATIONS: Record<string, Knex.Migration> = {
   '202611180001_create_tenants_and_users.ts': m001,
@@ -97,6 +98,7 @@ export const STATIC_MIGRATIONS: Record<string, Knex.Migration> = {
   '202612170041_revoke_seeded_demo_accounts.ts': m046,
   '202612170100_stock_control_sessions.ts': m047,
   '202612170101_pos_offline_vault_backups.ts': m048,
+  '202612180100_stock_raw_categories.ts': m049,
 };
 
 const MIGRATION_NAMES = Object.keys(STATIC_MIGRATIONS).sort();

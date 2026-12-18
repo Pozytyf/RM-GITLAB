@@ -121,6 +121,9 @@ export class RestaurantService extends BaseService<RestaurantRepository> {
   regenerateTableQr = tables.regenerateTableQr;
 
   getStocks = stocks.getStocks;
+  listRawStockCategories = stocks.listRawStockCategories;
+  createRawStockCategory = stocks.createRawStockCategory;
+  deleteRawStockCategory = stocks.deleteRawStockCategory;
   dispatchCriticalStockAlert = stocks.dispatchCriticalStockAlert;
   createStockItem = stocks.createStockItem;
   moveStock = stocks.moveStock;

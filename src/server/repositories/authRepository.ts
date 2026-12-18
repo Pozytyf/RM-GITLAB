@@ -781,9 +781,12 @@ export class AuthRepository extends BaseRepository {
       !rows[0].activated_at &&
       !lockSetting?.value;
 
+    const nonDemoSuperAdmins = rows.filter((r) => r.id !== 'usr_superadmin').length;
+
     return {
       totalSuperAdmins,
       activeSuperAdmins,
+      nonDemoSuperAdmins,
       onlyDemoSeeded,
       hasLockedFlag: Boolean(lockSetting?.value),
       lockedAt: lockSetting?.value || null,

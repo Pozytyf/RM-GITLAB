@@ -67,7 +67,7 @@ test('production canonical URL requires an explicit APP_URL', () => {
   }
 });
 
-test('AI Studio prototype manifest is absent', () => {
+test('Prototype manifest metadata.json is absent', () => {
   const root = process.cwd();
   assert.equal(fs.existsSync(path.join(root, 'metadata.json')), false);
 });

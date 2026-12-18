@@ -187,14 +187,20 @@ export function PosPage() {
     wasOnlineRef.current = true;
     setCachedAt(now);
 
-    if (vaultUnlocked) await savePosSnapshot({
-      restaurantId,
-      categories: m.categories,
-      items: availableItems,
-      tables: tRes.tables,
-      openOrders: activeOrders,
-      updatedAt: now,
-    }, vaultScope);
+    if (vaultUnlocked) {
+      try {
+        await savePosSnapshot({
+          restaurantId,
+          categories: m.categories,
+          items: availableItems,
+          tables: tRes.tables,
+          openOrders: activeOrders,
+          updatedAt: now,
+        }, vaultScope);
+      } catch (snapshotErr) {
+        console.warn('[POS] Sauvegarde du instantané hors-ligne impossible:', snapshotErr);
+      }
+    }
   }, [can, restaurantId, vaultScope, vaultUnlocked]);
 
   const runSync = useCallback(
@@ -275,21 +281,27 @@ export function PosPage() {
     if (!vaultUnlocked) return;
     let active = true;
     (async () => {
-      const [snapshot, queueEntries] = await Promise.all([
-        loadPosSnapshot(restaurantId, vaultScope),
-        listOfflineQueue(restaurantId, vaultScope),
-      ]);
-      if (!active) return;
+      try {
+        const [snapshot, queueEntries] = await Promise.all([
+          loadPosSnapshot(restaurantId, vaultScope),
+          listOfflineQueue(restaurantId, vaultScope),
+        ]);
+        if (!active) return;
 
-      if (snapshot) {
-        setCategories(snapshot.categories);
-        setItems(snapshot.items);
-        setTables(snapshot.tables);
-        setOpenOrders(snapshot.openOrders);
-        setCachedAt(snapshot.updatedAt);
+        if (snapshot) {
+          setCategories(snapshot.categories);
+          setItems(snapshot.items);
+          setTables(snapshot.tables);
+          setOpenOrders(snapshot.openOrders);
+          setCachedAt(snapshot.updatedAt);
+        }
+        setOfflineQueue(queueEntries);
+      } catch (offlineErr) {
+        console.warn('[POS] Chargement du cache hors-ligne impossible:', offlineErr);
       }
-      setOfflineQueue(queueEntries);
-      await loadData();
+      if (active) {
+        await loadData();
+      }
     })();
 
     return () => {
@@ -352,8 +364,7 @@ export function PosPage() {
   }, [openOrders, requestedOrderId]);
 
   useEffect(() => {
-    // Refresh online orders even when the POS has no offline queue. In Vercel
-    // serverless deployments, persistent WebSocket delivery is not guaranteed.
+    // Refresh online orders periodically as a safety net in case WebSocket delivery is interrupted.
     const timer = window.setInterval(() => {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         return;

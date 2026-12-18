@@ -44,22 +44,22 @@ export function createExpressApp() {
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self), usb=(), payment=()');
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
-    res.setHeader(
-      'Content-Security-Policy',
-      [
-        "default-src 'self'",
-        "base-uri 'self'",
-        "object-src 'none'",
-        "frame-ancestors 'none'",
-        "form-action 'self'",
-        "script-src 'self' 'unsafe-inline' https://maps.googleapis.com https://maps.gstatic.com",
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-        "font-src 'self' data: https://fonts.gstatic.com",
-        "img-src 'self' data: blob: https:",
-        "connect-src 'self' https: wss:",
-        "worker-src 'self' blob:",
-      ].join('; '),
-    );
+    const cspDirectives = [
+      "default-src 'self'",
+      "base-uri 'self'",
+      "object-src 'none'",
+      ...(req.path.startsWith('/api') || process.env.NODE_ENV === 'production'
+        ? ["frame-ancestors 'none'"]
+        : []),
+      "form-action 'self'",
+      "script-src 'self' 'unsafe-inline' https://maps.googleapis.com https://maps.gstatic.com",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+      "font-src 'self' data: https://fonts.gstatic.com",
+      "img-src 'self' data: blob: https:",
+      "connect-src 'self' https: wss:",
+      "worker-src 'self' blob:",
+    ];
+    res.setHeader('Content-Security-Policy', cspDirectives.join('; '));
     if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     }

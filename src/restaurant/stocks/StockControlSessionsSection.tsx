@@ -12,10 +12,12 @@ import { apiFetch } from '../../services/api';
 import { useToast } from '../../components/Toast';
 import { areStockUnitsCompatible } from '../../shared/stockUnits';
 import { formatDateTimeFr, formatFcfa, parseDecimalInput } from '../../utils/format';
+import { RawCategorySelector } from './RawCategorySelector';
 import type {
   StockControlOverview,
   StockControlSession,
   StockItem,
+  StockRawCategory,
 } from '../../types';
 
 interface ImportDraftLine {
@@ -29,6 +31,8 @@ interface StockControlSessionsSectionProps {
   overview: StockControlOverview | null;
   rawBulkStocks: StockItem[];
   controlledKitchenStocks: StockItem[];
+  rawCategories: StockRawCategory[];
+  onCreateRawCategory: (name: string) => Promise<string | null>;
   canWriteStocks: boolean;
   onReload: () => Promise<void> | void;
 }
@@ -48,11 +52,14 @@ export function StockControlSessionsSection({
   overview,
   rawBulkStocks,
   controlledKitchenStocks,
+  rawCategories,
+  onCreateRawCategory,
   canWriteStocks,
   onReload,
 }: StockControlSessionsSectionProps) {
   const { notify } = useToast();
   const [showPrepDetails, setShowPrepDetails] = useState(false);
+  const [rawCategoryFilter, setRawCategoryFilter] = useState<string>('ALL');
 
   const [showOpenForm, setShowOpenForm] = useState(false);
   const [openNotes, setOpenNotes] = useState('');
@@ -249,31 +256,66 @@ export function StockControlSessionsSection({
     }
   };
 
+  const filteredRawBulkStocks = useMemo(() => {
+    if (rawCategoryFilter === 'ALL') return rawBulkStocks;
+    if (rawCategoryFilter === '') {
+      return rawBulkStocks.filter((rb) => !(rb.rawCategory || '').trim());
+    }
+    return rawBulkStocks.filter(
+      (rb) => (rb.rawCategory || '').toLowerCase() === rawCategoryFilter.toLowerCase(),
+    );
+  }, [rawBulkStocks, rawCategoryFilter]);
+
   const renderDraftLinesEditor = (
     lines: ImportDraftLine[],
     setLines: React.Dispatch<React.SetStateAction<ImportDraftLine[]>>,
     prefix: string,
   ) => (
     <div className="space-y-2.5">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <span className="text-xs font-semibold text-[var(--rm-ink)]">
           Éléments à importer du stock brut cuisine vers le stock contrôlé
         </span>
-        <button
-          type="button"
-          onClick={() => {
-            const def = buildDefaultDraftLine(rawBulkStocks);
-            if (def) setLines((prev) => [...prev, def]);
-          }}
-          className="text-xs font-semibold text-[#FF8738] hover:underline cursor-pointer"
-        >
-          + Ajouter une ligne
-        </button>
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="min-w-[220px]">
+            <RawCategorySelector
+              label="Filtrer / créer catégorie brut"
+              allowAllOption
+              allOptionValue="ALL"
+              allOptionLabel="Toutes les catégories brut"
+              emptyOptionLabel="Non classé"
+              value={rawCategoryFilter}
+              onChange={(cat) => setRawCategoryFilter(cat)}
+              rawCategories={rawCategories}
+              onCreateCategory={onCreateRawCategory}
+              testIdPrefix={`${prefix}-raw-category`}
+              compact
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const sourcePool =
+                filteredRawBulkStocks.length > 0 ? filteredRawBulkStocks : rawBulkStocks;
+              const def = buildDefaultDraftLine(sourcePool);
+              if (def) setLines((prev) => [...prev, def]);
+            }}
+            className="text-xs font-semibold text-[#FF8738] hover:underline cursor-pointer whitespace-nowrap"
+          >
+            + Ajouter une ligne
+          </button>
+        </div>
       </div>
       {lines.map((line, idx) => {
         const rawStock = rawById.get(line.rawStockId);
         const unitOptions = getUnitOptionsForRaw(rawStock);
         const targetOptions = getCompatibleControlledForRaw(rawStock);
+        const selectableRawStocks =
+          filteredRawBulkStocks.length > 0
+            ? filteredRawBulkStocks.some((s) => s.id === line.rawStockId) || !rawStock
+              ? filteredRawBulkStocks
+              : [rawStock, ...filteredRawBulkStocks]
+            : rawBulkStocks;
         return (
           <div
             key={`${prefix}-${idx}`}
@@ -303,8 +345,9 @@ export function StockControlSessionsSection({
                 }}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--rm-border-input)] bg-[var(--rm-surface)] text-[var(--rm-ink)] text-xs"
               >
-                {rawBulkStocks.map((rb) => (
+                {selectableRawStocks.map((rb) => (
                   <option key={rb.id} value={rb.id}>
+                    {rb.rawCategory ? `[${rb.rawCategory}] ` : ''}
                     {rb.name} ({rb.quantity} {rb.unit} disp.)
                   </option>
                 ))}

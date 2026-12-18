@@ -1,69 +1,102 @@
 # Security Summary
 
-Comprehensive security audit and application health assessment of the **RM-LAST (Resto’MAX)** codebase (`src/server/**`, `src/customer/**`, `src/restaurant/**`, `src/superadmin/**`, `src/services/**`, `server.ts`, `package.json`).
+**Reviewed Files**: 48
+**Issues Resolved**: 10
 
-### Reviewed Files
+Full-stack security audit and vendor-independence cleanup of the **Resto’MAX** codebase (`src/server/**`, `src/customer/**`, `src/restaurant/**`, `src/superadmin/**`, `src/services/**`, `src/tests/**`, `server.ts`, `api/index.ts`, `package.json`, `.env.example`), following removal of all third-party hosting and database-vendor (`Supabase`, `Railway`, `runtime`) coupling.
 
-- **Server Infrastructure & Entrypoints:** `server.ts`, `src/server/app.ts`, `src/server/auth.ts`, `src/server/rbac.ts`, `src/server/secrets.ts`, `src/server/rateLimit.ts`, `src/server/ws.ts`, `src/server/db.ts`, `src/server/knex.ts`, `src/server/db/knexfile.ts`
-- **Routes, Controllers & Schemas:** `src/server/routes/{auth,public,restaurant,superadmin}.ts`, `src/server/controllers/{auth,public,operations}Controller.ts`, `src/server/validation/{publicSchemas,restaurantSchemas}.ts`
+### Reviewed Scope
+
+- **Server Infrastructure & Entrypoints:** `server.ts`, `api/index.ts`, `src/server/app.ts`, `src/server/origin.ts`, `src/server/auth.ts`, `src/server/rbac.ts`, `src/server/secrets.ts`, `src/server/rateLimit.ts`, `src/server/ws.ts`, `src/server/db.ts`, `src/server/knex.ts`, `src/server/db/knexfile.ts`, `src/server/migrations/**`
+- **Routes, Controllers & Validation Schemas:** `src/server/routes/{auth,public,restaurant,superadmin}.ts`, `src/server/controllers/{auth,public,restaurant,superadmin,operations}Controller.ts`, `src/server/validation/{publicSchemas,restaurantSchemas}.ts`
 - **Services & Repositories:** `src/server/services/{authService,mailer,paymentGatewayService,printerRelay,observabilityService,diagnosticsService,integrityTestService,cronService,auditChainService,emailQueueService,redisBrokerService,pricingEngine,whatsappService,googleMapsRouting,superadminService}.ts`, `src/server/services/restaurant/**`, `src/server/services/operations/**`, `src/server/services/public/**`, `src/server/repositories/**`
-- **Frontend & Tests:** `src/services/api.ts`, `src/hooks/useWebSocket.ts`, `src/utils/thermalPrint.ts`, `src/customer/{StorefrontPage,QrOrderTrackingPage,StorefrontTrackingPage}.tsx`, `src/restaurant/subscription/SubscriptionPage.tsx`, `src/superadmin/csvExport.ts`, `src/tests/**`, `src/server/tests/**`
+- **Frontend & Tests:** `src/services/api.ts`, `src/hooks/useWebSocket.ts`, `src/utils/{safeUrl,thermalPrint}.ts`, `src/customer/{StorefrontPage,QrMenuPage,QrOrderTrackingPage,StorefrontTrackingPage}.tsx`, `src/restaurant/**`, `src/superadmin/**`, `src/tests/**`, `src/server/tests/**`
 
 ### Issues Resolved
 
-| Severity | Issue Description | Fix Summary | Status |
-| :--- | :--- | :--- | :--- |
-| **High** | `initPostgresClusterPubSub` (`src/server/ws.ts`) hardcoded `ssl: { rejectUnauthorized: false }` when `DATABASE_SSL=true`, bypassing server TLS certificate validation and ignoring `PG_SSL_CA` / `DATABASE_SSL_REJECT_UNAUTHORIZED`. | Replaced hardcoded SSL object with shared `resolvePostgresSslConfig(useSsl)` from `src/server/db/knexfile.ts` (`rejectUnauthorized: true` by default + optional CA support). | **Resolved** |
-| **High** | Custom SMTP hosts in `src/server/services/mailer.ts` only checked host string literals synchronously (`isDisallowedInternalHost`), leaving email dispatch exposed to DNS-rebinding SSRF targeting loopback, private RFC1918, or cloud metadata IPs. | Added async `resolveValidatedSmtpTransport` performing DNS resolution validation and IP pinning (plus TLS `servername` preservation and private/reserved IPv4/IPv6 checks), and restricted transactional `actionUrl` to `https?://`. | **Resolved** |
-| **Medium** | `authService.login` and `authService.forgotPassword` (`src/server/services/authService.ts`) ignored `_clientIp` in rate-limit keys (`login:<identifier>`, `forgot:<email>`), allowing any remote client to lock out arbitrary victim accounts across IPs. | Incorporated normalized `clientIp` into both rate-limit keys (`login:<identifier>:<ip>`, `forgot:<email>:<ip>`) while retaining per-IP brute-force thresholds. | **Resolved** |
-| **Medium** | `src/customer/StorefrontPage.tsx` invoked `window.location.assign(res.checkoutUrl)` without validating the URL protocol (`https://`), inconsistent with sibling tracking and subscription pages. | Enforced `res.checkoutUrl && res.checkoutUrl.startsWith('https://')` before triggering browser navigation. | **Resolved** |
-| **Low** | `src/server/services/restaurant/accountingArchiveService.ts` generated an ephemeral in-memory dev HMAC secret on every process boot, invalidating previously sealed local archives after dev restarts. | Persisted the local non-test dev secret to `data/.dev-archive-hmac-secret` (`0o600`), matching `auditChainService.ts`. | **Resolved** |
-| **Operational** | `paymentGatewayService.ts` unconditionally forced `TEST` mode in production, preventing valid live go-live activation via configuration. | Unlocked production `LIVE` mode only when `ALLOW_LIVE_PAYMENTS_IN_PROD="true"`, `PAYMENT_MODE="LIVE"`, and gateway + webhook secrets are configured (`TEST` remains default). | **Resolved** |
-| **Operational** | `APP_ENCRYPTION_KEY` was only checked lazily when saving secrets rather than fail-fast at server/serverless boot, and missing `CRON_SECRET` had no boot warning. | Added `assertEncryptionConfig()` at boot in `server.ts` and `api/index.ts` alongside explicit `CRON_SECRET` startup warning in production. | **Resolved** |
-| **Hygiene** | Legacy helpers `assertWithinRateLimit` / `recordRateLimitHit` in `src/server/rateLimit.ts` queried only SQLite/PostgreSQL and bypassed Upstash Redis. | Routed both helpers through Upstash Redis REST (`GET` / atomic Lua `INCR` + `PEXPIRE`) with seamless DB fallback. | **Resolved** |
+| Area | File | Line | What Was Happening | Impact | Status | How It Was Fixed |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Outbound Probe SSRF | `src/server/services/diagnosticsService.ts` | 76 | `probeHttpsGatewayReachability` used an unpinned `fetch(..., { method: 'HEAD' })` after initial URL validation, allowing DNS rebinding to reach loopback, private, or cloud metadata IPs. | High | Fixed | Replaced `fetch` with `resolvePinnedGatewayAddress` + `requestPinnedGateway` (`HEAD` support added in `src/server/services/paymentGatewayService.ts:390`) to pin resolved public IP, enforce SNI/TLS (`rejectUnauthorized: true`), and reject redirects. |
+| Untrusted Proxy Host Header | `src/server/controllers/authController.ts` | 41 | Outside production without `APP_URL`, `resolveSafeBaseUrl` read `req.get('x-forwarded-host')` first, allowing spoofed forwarded host headers to poison password-reset, activation, and checkout return URLs. | Medium | Fixed | Removed `x-forwarded-host` from fallback resolution so only direct validated `Host` header (or `localhost:3000`) is used when `APP_URL` / `VERCEL` host is absent. |
+| PostgreSQL Pub/Sub TLS Validation | `src/server/ws.ts` | — | `initPostgresClusterPubSub` hardcoded `ssl: { rejectUnauthorized: false }` when `DATABASE_SSL=true`, bypassing certificate validation and ignoring `PG_SSL_CA`. | High | Fixed | Delegated SSL configuration to shared `resolvePostgresSslConfig(useSsl)` (`rejectUnauthorized: true` by default with optional `PG_SSL_CA` support). |
+| Custom SMTP DNS-Rebinding SSRF | `src/server/services/mailer.ts` | — | Custom tenant SMTP hosts only checked hostname strings synchronously before connecting. | High | Fixed | Added async `resolveValidatedSmtpTransport` performing DNS resolution validation, IP pinning, TLS `servername` preservation, and `https?://` link checks. |
+| Per-IP Auth Rate-Limit Bypass | `src/server/services/authService.ts` | — | `login` and `forgotPassword` keyed rate limits only on email/identifier, enabling cross-IP victim lockout DoS. | Medium | Fixed | Scoped rate-limit keys by normalized client IP (`login:<identifier>:<ip>`, `forgot:<email>:<ip>`). |
+| Unchecked Checkout Redirect URL | `src/customer/StorefrontPage.tsx` | — | Redirected directly to `res.checkoutUrl` without checking protocol safety. | Medium | Fixed | Enforced `https://` URL prefix validation prior to browser navigation. |
+| Ephemeral Dev Archive Secret | `src/server/services/restaurant/accountingArchiveService.ts` | — | Generated an in-memory HMAC secret per restart in dev mode, breaking historical archive verification. | Low | Fixed | Persisted local non-test secret to `data/.dev-archive-hmac-secret` (`0o600`). |
+| Production Payment & Startup Guards | `src/server/services/paymentGatewayService.ts`, `server.ts`, `api/index.ts`, `src/server/rateLimit.ts` | — | Missing startup encryption check, rigid production LIVE flag, and non-Redis legacy rate-limit helpers. | Operational | Fixed | Added startup `assertEncryptionConfig()`, explicit `ALLOW_LIVE_PAYMENTS_IN_PROD=true` gate for LIVE payments, and Upstash Redis routing in `assertWithinRateLimit` / `recordRateLimitHit`. |
+| Database / Hosting Vendor Decoupling | `src/server/migrations/**`, `src/server/db/knexfile.ts`, `src/server/origin.ts`, `.env.example` | — | Legacy `Supabase`, `Railway`, and `internal_runtime_access` / `restomax_runtime` references coupled migrations, TLS detection, and docs to third-party platforms. | Operational | Fixed | Removed all `Supabase`, `Railway`, and `runtime` role/policy artifacts (including remaining `internal_runtime_access` drops in `202612060023` and `202612100035`) for a clean vendor-neutral PostgreSQL + Node/Vercel deployment base. |
+| Dependency Security Scan | `package.json`, `package-lock.json` | — | Checked production and full dependency graph via `npm audit --omit=dev --json`. | Verified Clean | Fixed | Confirmed **0 vulnerabilities** across 250 production dependencies (784 total packages). |
 
 ### Safeguards Verified
 
-- **Authentication & RBAC:** JWT sessions stored in memory + `HttpOnly` SameSite cookies (`src/server/auth.ts`, `src/services/api.ts`); strict `requireAuth` + `requirePermission` + tenant-scoped checks and PostgreSQL RLS fail-closed enforcement verified across all tenant routes. Production refuses ephemeral or weak `< 32`-char `JWT_SECRET`.
-- **SQL & CSV Safety:** Knex parameterized queries throughout; report `sortBy` parameters (`analyticsReportsRepository.ts`) constrained via strict column allowlists; CSV exports apply formula injection neutralization via `escapeCsvCell` / `escapeCsvCell`.
-- **Secrets & Cryptography:** Database-stored credentials (`smtp_pass`, `fne_api_key`, `payment_secret_key`, `payment_webhook_secret`) encrypted at rest with AES-256-GCM (`src/server/secrets.ts`) and never serialized back to API responses.
-- **External Requests & FNE SSRF Controls:** `fneService.ts` enforces HTTPS, DNS IP pinning, strict SNI/certificate verification (`rejectUnauthorized: true`), and blocks HTTP 3xx redirects.
-- **Production Safety Defaults:** `knexfile.ts` fail-closes SQLite in production (`DATABASE_CLIENT=pg` + `DATABASE_URL` required), `auth.ts` enforces >= 32-char `JWT_SECRET`, `secrets.ts` enforces 64-hex `APP_ENCRYPTION_KEY` at startup, `cronService.ts` fail-closes `/api/cron/run` without `CRON_SECRET`, and `paymentGatewayService.ts` keeps `TEST` mode unless `ALLOW_LIVE_PAYMENTS_IN_PROD="true"` + `PAYMENT_MODE="LIVE"` + secrets are all set.
+| Area | File | How It's Protected |
+| :--- | :--- | :--- |
+| Authentication, Sessions & CSRF | `src/server/auth.ts`, `src/server/origin.ts`, `src/server/app.ts` | Cookie auth uses `HttpOnly`, `SameSite=Lax`, and constant-time `X-CSRF-Token` validation alongside strict `Origin` matching (ignoring `X-Forwarded-Host`); production requires `>= 32`-char `JWT_SECRET`. |
+| Role-Based & Tenant Isolation | `src/server/rbac.ts`, `src/server/knex.ts`, `src/server/routes/*.ts` | Every restaurant endpoint checks `requireAuth`, granular permissions (e.g. `settings:write` for network probes), tenant `restaurantId`, and PostgreSQL fail-closed Row-Level Security. |
+| Secrets & Encryption at Rest | `src/server/secrets.ts`, `src/server/services/emailQueueService.ts` | Gateway secrets, FNE API keys, SMTP passwords, and queued email payloads are encrypted at rest with AES-256-GCM using `APP_ENCRYPTION_KEY` (validated at boot) and omitted from API responses. |
+| SQL & CSV Formula Safety | `src/server/repositories/**`, `src/server/services/restaurant/financeService.ts`, `accountingService.ts` | All queries use Knex parameterized bindings; report sorting uses strict column allowlists; CSV cells neutralize leading formula triggers (`=`, `+`, `-`, `@`, tabs, CR) via `escapeCsvCell`. |
+| Outbound HTTPS & TCP Relays | `src/server/services/paymentGatewayService.ts`, `diagnosticsService.ts`, `fneService.ts`, `printerRelay.ts` | Payment, FNE, SMTP, printer port (`9100`), and diagnostic probe targets block loopback/private/RFC1918/IPv6-embedded/metadata ranges via DNS resolution pinning, TLS certificate verification, and redirect rejection. |
+| Input Schemas & Public Ordering | `src/server/validation/{publicSchemas,restaurantSchemas}.ts`, `src/server/services/public/**` | Zod `.strip()` schemas strip undeclared fields; public storefront/QR tracking and payment flows require signed `trackingToken` + `sessionId` ownership checks and atomic DB row locks. |
 
 ---
 
 ## PoC Verification
 
-All regression defenses were verified defensively through automated test runs (`npm run test:auth` and `npm run test:unit`):
+### 1. Diagnostic Gateway Probe DNS-Rebinding SSRF
 
-1. **PostgreSQL WebSocket Pub/Sub TLS Enforcement (`src/tests/security-hardening-audit.test.ts` — Test 8)**
-   - **Check:** Invoked `resolvePostgresSslConfig(true)` with default env and with `PG_SSL_CA` / `DATABASE_SSL_REJECT_UNAUTHORIZED=false`.
-   - **Observed Result:** Confirmed `rejectUnauthorized: true` is enforced by default when `DATABASE_SSL=true`, escaped PEM newlines in `PG_SSL_CA` are normalized cleanly, and `ws.ts` delegates directly to `resolvePostgresSslConfig`.
+#### Summary
+| Field | Value |
+| :--- | :--- |
+| Issue Type | DNS-Rebinding Outbound Request (SSRF) |
+| Impact | High |
+| Affected File | `src/server/services/diagnosticsService.ts:76` |
+| Test Scenario | Trigger `probeHttpsGatewayReachability(new URL('https://rebind.gateway.example/health'))` where initial config validation passed, then DNS resolves to cloud metadata IP `169.254.169.254`. |
 
-2. **Per-IP Lockout Isolation on Login & Password Reset (`src/tests/security-hardening-audit.test.ts` — Test 9)**
-   - **Check:** Simulated 15 failed `authService.login` calls and 8 `authService.forgotPassword` calls targeting `proprietaire@lesillage.ci` from `203.0.113.99`, followed by requests from both `203.0.113.99` and `198.51.100.44`.
-   - **Observed Result:** Attempt 16 from attacker IP `203.0.113.99` was rejected with HTTP `429`, while requests from legitimate IP `198.51.100.44` continued normally without lockout.
+#### How It Was Fixed
+`probeHttpsGatewayReachability` now delegates DNS resolution and transport to `resolvePinnedGatewayAddress` and `requestPinnedGateway` (`method: 'HEAD'`), binding the TLS socket directly to the validated public IP instead of re-resolving via `fetch()`.
 
-3. **SMTP Override DNS-Rebinding SSRF Guard (`src/tests/security-hardening-audit.test.ts` — Test 10)**
-   - **Check:** Stubbed `dns.lookup` to resolve an external-looking custom SMTP host (`smtp-rebind.attacker.example`) to metadata IP `169.254.169.254` and triggered `sendSmtpTestEmail`.
-   - **Observed Result:** Dispatch aborted prior to socket creation, returning `{ dispatched: false, status: 'FAILED', errorMessage: 'Résolution DNS de l’hôte SMTP refusée pour des raisons de sécurité.' }`.
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+| :--- | :--- | :--- |
+| 1 | `POST /api/restaurant/diagnostic/run` verifies `settings:write` permission and calls `probeHttpsGatewayReachability` (`diagnosticsService.ts:379`). | Request authorized for network probe |
+| 2 | `resolvePinnedGatewayAddress('rebind.gateway.example')` (`paymentGatewayService.ts:366`) runs `dns.lookup(..., { all: true })` and inspects every returned address with `isDisallowedGatewayHost`. | Metadata IP `169.254.169.254` flagged |
+| 3 | Function throws prior to calling `https.request`; `diagnosticsService.ts:95` catches and returns `{ reachable: false }` with zero outbound packets sent. | **Blocked Safely** (`src/tests/security-hardening-audit.test.ts` Test 14) |
 
-4. **Storefront Checkout Redirect Protocol Validation (`src/customer/StorefrontPage.tsx`)**
-   - **Check:** Inspected client checkout flow handling `res.checkoutUrl`.
-   - **Observed Result:** Non-`https://` URLs (such as `javascript:` or insecure HTTP redirects) are ignored before `window.location.assign`, falling back safely to the in-app tracking route.
+#### Conclusion
+**Fix Verified** - DNS rebinding to loopback, private, or metadata IPs during diagnostic reachability checks is rejected before any TCP/TLS socket opens.
 
-5. **Dev Accounting Archive HMAC Secret Persistence (`src/server/services/restaurant/accountingArchiveService.ts`)**
-   - **Check:** Inspected secret resolution path matching `auditChainService.ts`.
-   - **Observed Result:** Non-test dev runs persist a 256-bit secret to `data/.dev-archive-hmac-secret` (`0o600`), preventing archive HMAC invalidation across server restarts.
+---
 
-6. **Production LIVE Payment Opt-In Guard (`src/tests/security-hardening-audit.test.ts` — Test 11)**
-   - **Check:** Tested `resolvePaymentPlatformCredentials()` under `NODE_ENV=production` with `PAYMENT_MODE=LIVE` with and without `ALLOW_LIVE_PAYMENTS_IN_PROD=true` and required secrets.
-   - **Observed Result:** Resolves to `TEST` by default and whenever webhook/API secrets are missing; unlocks `LIVE` only with explicit opt-in and valid keys.
+### 2. Untrusted `X-Forwarded-Host` Poisoning in `resolveSafeBaseUrl`
 
-7. **Fail-Fast Encryption Key Validation (`src/tests/security-hardening-audit.test.ts` — Test 12)**
-   - **Check:** Tested `assertEncryptionConfig()` under `NODE_ENV=production` with missing, malformed, and valid 64-hex `APP_ENCRYPTION_KEY`.
-   - **Observed Result:** Rejects missing or malformed keys synchronously prior to serving traffic.
+#### Summary
+| Field | Value |
+| :--- | :--- |
+| Issue Type | Host Header Spoofing in Generated Action Links |
+| Impact | Medium |
+| Affected File | `src/server/controllers/authController.ts:41` |
+| Test Scenario | Send request without `APP_URL` set, carrying `Host: app.restomax.ci` alongside forged `X-Forwarded-Host: evil-phishing.example`. |
 
-8. **Upstash Redis Consistency Across Rate-Limit Helpers (`src/tests/security-hardening-audit.test.ts` — Test 13)**
-   - **Check:** Mocked Upstash Redis REST responses and invoked `recordRateLimitHit` + `assertWithinRateLimit`.
-   - **Observed Result:** Increments via Redis Lua script and enforces HTTP `429` threshold cleanly via Redis.
+#### How It Was Fixed
+Removed `req.get('x-forwarded-host')` from `resolveSafeBaseUrl`, retaining only canonical `APP_URL`, platform host env, or direct validated `Host` header fallback.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+| :--- | :--- | :--- |
+| 1 | Forged header arrives at `resolveSafeBaseUrl(req)` (`authController.ts:6`). | Input inspected |
+| 2 | Line 41 reads `req.get('host')` (`app.restomax.ci`) and skips `x-forwarded-host`. | Spoofed header ignored |
+| 3 | Regex validates hostname syntax and returns `https://app.restomax.ci`. | **Handled Safely** (`src/tests/security-hardening-audit.test.ts` Test 15) |
+
+#### Conclusion
+**Fix Verified** - Attacker-controlled `X-Forwarded-Host` headers can no longer alter password-reset, invitation, or payment callback base URLs.
+
+---
+
+### 3. Additional Security Regression Checks (`src/tests/security-hardening-audit.test.ts`)
+
+All automated security suites (`npm run test:unit`, `npm run test:auth`, `npx tsx --test src/tests/security-hardening-audit.test.ts`) were executed after patching:
+- **PostgreSQL WebSocket Pub/Sub TLS Enforcement (Test 8):** Verified `resolvePostgresSslConfig(true)` enforces `rejectUnauthorized: true` by default and honors `PG_SSL_CA`.
+- **Per-IP Lockout Isolation (Test 9):** Simulated 15 failed logins + 8 forgot-password calls from `203.0.113.99` (blocked with HTTP `429`) while `198.51.100.44` remained unaffected.
+- **Custom SMTP Metadata SSRF Guard (Test 10):** Stubbed custom SMTP DNS to `169.254.169.254`; aborted before socket connection.
+- **Production LIVE Payment Opt-In & Fail-Fast Key Validation (Tests 11–12):** Verified `LIVE` requires `ALLOW_LIVE_PAYMENTS_IN_PROD=true` plus configured secrets, and `assertEncryptionConfig()` rejects missing/malformed `APP_ENCRYPTION_KEY`.
+- **Upstash Redis Rate-Limit Atomicity (Test 13):** Verified Lua `INCR`/`PEXPIRE` enforcement returns HTTP `429` at threshold.

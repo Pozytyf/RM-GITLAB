@@ -62,8 +62,8 @@ export function useWebSocketRoom(
         if (active) {
           setConnected(false);
           failCount += 1;
-          // On serverless hosts (e.g. Vercel) WebSocket upgrades are unavailable;
-          // pages already fall back to HTTP polling so stop retrying after 2 failed handshakes.
+          // If WebSocket upgrades are unavailable, pages already fall back to
+          // HTTP polling so stop retrying after 2 failed handshakes.
           if (!everConnected && failCount >= 2) {
             return;
           }

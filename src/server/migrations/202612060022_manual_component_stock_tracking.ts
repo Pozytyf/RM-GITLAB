@@ -35,7 +35,6 @@ export async function up(knex: Knex): Promise<void> {
     await knex.raw('ALTER TABLE menu_item_stock_adjustments FORCE ROW LEVEL SECURITY');
     await knex.raw('DROP POLICY IF EXISTS tenant_isolation_policy ON menu_item_stock_adjustments');
     await knex.raw(`CREATE POLICY tenant_isolation_policy ON menu_item_stock_adjustments USING (app_bypass_rls() OR app_is_super_admin() OR (app_current_tenant_id() IS NOT NULL AND restaurant_id = app_current_tenant_id())) WITH CHECK (app_bypass_rls() OR app_is_super_admin() OR (app_current_tenant_id() IS NOT NULL AND restaurant_id = app_current_tenant_id()))`);
-    await knex.raw("DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'restomax_runtime') THEN GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE menu_item_stock_adjustments TO restomax_runtime; END IF; END $$");
   }
 
 }

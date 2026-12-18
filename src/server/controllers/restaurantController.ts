@@ -554,6 +554,41 @@ export const restaurantController = {
     }
   },
 
+  async listRawStockCategories(req: Request, res: Response) {
+    try {
+      const rawCategories = await restaurantService.listRawStockCategories(
+        req.auth!.restaurantId!,
+      );
+      res.json({ rawCategories });
+    } catch (err) {
+      handleControllerError(res, err, 'Erreur chargement catégories de stock brut.');
+    }
+  },
+
+  async createRawStockCategory(req: Request, res: Response) {
+    try {
+      const result = await restaurantService.createRawStockCategory(
+        req.auth!,
+        req.body || {},
+      );
+      res.status(201).json(result);
+    } catch (err) {
+      handleControllerError(res, err, 'Erreur création catégorie de stock brut.');
+    }
+  },
+
+  async deleteRawStockCategory(req: Request, res: Response) {
+    try {
+      const result = await restaurantService.deleteRawStockCategory(
+        req.auth!,
+        String(req.params.id),
+      );
+      res.json(result);
+    } catch (err) {
+      handleControllerError(res, err, 'Erreur suppression catégorie de stock brut.');
+    }
+  },
+
   async listStockControlSessions(req: Request, res: Response) {
     try {
       const data = await restaurantService.listStockControlSessions(
