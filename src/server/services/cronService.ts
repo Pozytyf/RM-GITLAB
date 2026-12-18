@@ -27,7 +27,7 @@ function timingSafeTextEqual(a: string, b: string): boolean {
 
 /**
  * Fail-closed verification for `/api/cron/run`.
- * Supports Vercel Cron `Authorization: Bearer <CRON_SECRET>` as well as `x-cron-secret`.
+ * Supports authenticated scheduler calls using `Authorization: Bearer <CRON_SECRET>` or `x-cron-secret`.
  */
 export function verifyCronAuthorization(
   authorizationHeader?: string,

@@ -131,7 +131,7 @@ test('1. Production forbids simulated payments and rejects pay_sim_* tokens', as
     },
   );
 
-  await withTempEnv({ JWT_SECRET: 'b'.repeat(32) }, async () => {
+  await withTempEnv({ JWT_SECRET: 'b'.repeat(64) }, async () => {
     await initTestDatabase(':memory:');
     try {
       const app = createExpressApp();
@@ -140,7 +140,8 @@ test('1. Production forbids simulated payments and rejects pay_sim_* tokens', as
       await withTempEnv(
         {
           NODE_ENV: 'production',
-          JWT_SECRET: 'b'.repeat(32),
+          APP_URL: 'https://restomax.example.test',
+          JWT_SECRET: 'b'.repeat(64),
           ALLOW_SIMULATED_PAYMENTS: undefined,
           PAYMENT_PUBLIC_KEY: undefined,
           PAYMENT_SECRET_KEY: undefined,

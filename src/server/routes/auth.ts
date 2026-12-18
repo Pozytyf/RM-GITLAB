@@ -1,7 +1,9 @@
 import { Router } from 'express';
+import { createHash } from 'node:crypto';
 import { requireAuth, requirePermission } from '../auth.ts';
 import { authController } from '../controllers/authController.ts';
 import { validateBody, validateQuery } from '../validation/validate.ts';
+import { consumeRateLimit } from '../rateLimit.ts';
 import {
   activateOwnerSchema,
   activateStaffSchema,
@@ -25,6 +27,22 @@ export const authRouter = Router();
 authRouter.post('/login', validateBody(loginSchema), authController.login);
 authRouter.post(
   '/register-restaurant',
+  async (req, _res, next) => {
+    try {
+      const ip = String(req.ip || req.socket.remoteAddress || 'unknown').slice(0, 100);
+      const email = typeof req.body?.email === 'string'
+        ? req.body.email.trim().toLowerCase().slice(0, 254)
+        : 'unknown';
+      await consumeRateLimit(`restaurant-register:ip:${ip}`, 5, 60 * 60_000,
+        'Trop de créations de comptes depuis cette adresse. Réessayez plus tard.');
+      const emailFingerprint = createHash('sha256').update(email).digest('hex');
+      await consumeRateLimit(`restaurant-register:email:${emailFingerprint}`, 3, 24 * 60 * 60_000,
+        'Trop de tentatives pour cette adresse e-mail. Réessayez plus tard.');
+      next();
+    } catch (error) {
+      next(error);
+    }
+  },
   validateBody(registerRestaurantSchema),
   authController.registerRestaurant,
 );

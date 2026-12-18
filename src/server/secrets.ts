@@ -12,7 +12,7 @@ function getEncryptionKey(): Buffer {
 
 export function assertEncryptionConfig(): void {
   const isProdRuntime =
-    process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
+    process.env.NODE_ENV === 'production';
   if (!isProdRuntime) return;
   getEncryptionKey();
 }
@@ -32,7 +32,7 @@ export function encryptSecret(value: string | null | undefined): string {
 
   const configured = Boolean(process.env.APP_ENCRYPTION_KEY?.trim());
   if (!configured) {
-    if (process.env.NODE_ENV === 'production' || process.env.VERCEL) {
+    if (process.env.NODE_ENV === 'production') {
       throw new Error('APP_ENCRYPTION_KEY is required before storing application secrets.');
     }
     return value;

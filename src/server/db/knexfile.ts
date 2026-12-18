@@ -131,31 +131,34 @@ export function shouldEnablePostgresSsl(connectionUrl?: string): boolean {
   const rawSetting = process.env.DATABASE_SSL?.trim().toLowerCase();
   if (rawSetting === 'true') return true;
   if (rawSetting === 'false') return false;
-  const rawUrl = (connectionUrl || process.env.DATABASE_URL || '').trim().toLowerCase();
+
+  const rawUrl = (connectionUrl || process.env.DATABASE_URL || '').trim();
   if (!rawUrl) return false;
-  if (
-    rawUrl.includes('.railway.internal') ||
-    rawUrl.includes('localhost') ||
-    rawUrl.includes('127.0.0.1')
-  ) {
-    return false;
+  try {
+    const parsed = new URL(rawUrl);
+    const explicitSslMode = parsed.searchParams.get('sslmode')?.toLowerCase();
+    const explicitSsl = parsed.searchParams.get('ssl')?.toLowerCase();
+    if (explicitSslMode === 'disable' || explicitSsl === 'false') return false;
+    if (explicitSslMode && explicitSslMode !== 'disable') return true;
+    if (explicitSsl === 'true') return true;
+    const host = parsed.hostname.toLowerCase();
+    return !(
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '::1' ||
+      host.endsWith('.internal')
+    );
+  } catch {
+    throw new Error('DATABASE_URL invalide : impossible de déterminer la configuration TLS.');
   }
-  return (
-    rawUrl.includes('sslmode=require') ||
-    rawUrl.includes('ssl=true') ||
-    rawUrl.includes('proxy.rlwy.net') ||
-    rawUrl.includes('neon.tech') ||
-    rawUrl.includes('supabase.')
-  );
 }
 
 export function buildPostgresKnexConfig(connectionUrl?: string): Knex.Config {
   const rawUrl = resolvePostgresConnectionUrl(connectionUrl);
   const useSsl = shouldEnablePostgresSsl(rawUrl);
 
-  const isVercel = Boolean(process.env.VERCEL);
-  const defaultMin = isVercel ? 0 : 2;
-  const defaultMax = isVercel ? 3 : 15;
+  const defaultMin = 2;
+  const defaultMax = 15;
   const parsedMin = Number(process.env.DB_POOL_MIN ?? defaultMin);
   const parsedMax = Number(process.env.DB_POOL_MAX ?? defaultMax);
   const poolMin = Number.isFinite(parsedMin) && parsedMin >= 0 ? parsedMin : defaultMin;

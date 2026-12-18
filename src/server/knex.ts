@@ -290,7 +290,7 @@ export async function verifyDatabaseReady(
   // RLS is not a security boundary when the application connects as a
   // PostgreSQL SUPERUSER or BYPASSRLS role. Fail closed in production rather
   // than reporting a healthy database with ineffective tenant isolation.
-  if (client === 'pg' && (process.env.NODE_ENV === 'production' || process.env.VERCEL)) {
+  if (client === 'pg' && (process.env.NODE_ENV === 'production')) {
     const roleResult = await instance.raw(`
       SELECT r.rolname, r.rolsuper, r.rolbypassrls
       FROM pg_roles r

@@ -39,23 +39,6 @@ export function getTrustedOriginHosts(req: OriginCheckRequestLike): Set<string> 
     }
   }
 
-  if (process.env.VERCEL) {
-    for (const candidate of [
-      process.env.VERCEL_PROJECT_PRODUCTION_URL,
-      process.env.VERCEL_URL,
-    ]) {
-      if (candidate) {
-        const host = normalizeHostEntry(candidate);
-        if (host) hosts.add(host);
-      }
-    }
-  }
-
-  if (process.env.RAILWAY_PUBLIC_DOMAIN) {
-    const railwayHost = normalizeHostEntry(process.env.RAILWAY_PUBLIC_DOMAIN);
-    if (railwayHost) hosts.add(railwayHost);
-  }
-
   // Only trust the direct Host header on the socket/proxy hop, never X-Forwarded-Host.
   const directHost = normalizeHostEntry(getFirstHeaderValue(req.headers.host));
   if (directHost) {

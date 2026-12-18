@@ -11,6 +11,7 @@ import {
   withTransaction,
 } from './knex.ts';
 import { seedDatabaseIfEmpty } from './db/seed.ts';
+import { isProductionLikeRuntime } from './runtime.ts';
 
 let initPromise: Promise<Knex> | null = null;
 
@@ -38,7 +39,7 @@ export async function initDatabase(options?: {
     if (!options?.skipMigrations) {
       await runKnexMigrationsWithLock(kx);
     }
-    if (options?.seed !== false) {
+    if (options?.seed !== false && !isProductionLikeRuntime()) {
       await seedDatabaseIfEmpty(kx);
     }
     return kx;

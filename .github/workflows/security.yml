@@ -1,0 +1,109 @@
+name: Security and quality gates
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Typecheck, tests, build and dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Platform provider residue scan
+        run: |
+          if grep -RInE --exclude-dir=node_modules '(vercel|railway|aistudio|ai[ _-]*studio)' src scripts server.ts Dockerfile .dockerignore package.json vite.config.ts; then
+            echo "Platform-specific references remain in application code or runtime configuration."
+            exit 1
+          else
+            status=$?
+            if [ "$status" -ne 1 ]; then
+              echo "Platform provider scan could not complete (grep exit code: $status)."
+              exit "$status"
+            fi
+          fi
+      - name: TypeScript check
+        run: npm run lint
+      - name: Unit and security tests
+        timeout-minutes: 45
+        run: npm run test:unit:ci
+      - name: Production build
+        run: |
+          JWT_SECRET="$(openssl rand -hex 32)" NODE_ENV=production npm run build
+      - name: Docker build, startup and graceful shutdown smoke test
+        run: |
+          docker build --tag restomax:ci .
+          JWT_SECRET="$(openssl rand -hex 32)"
+          APP_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+          SUPERADMIN_BOOTSTRAP_SECRET="$(openssl rand -hex 32)"
+          docker run --detach --name restomax-ci --publish 3000:3000 \
+            --env NODE_ENV=production \
+            --env DATABASE_CLIENT=sqlite \
+            --env DATABASE_PATH=/tmp/restomax-ci.db \
+            --env ALLOW_SQLITE_IN_PROD=true \
+            --env JWT_SECRET="$JWT_SECRET" \
+            --env APP_ENCRYPTION_KEY="$APP_ENCRYPTION_KEY" \
+            --env SUPERADMIN_BOOTSTRAP_SECRET="$SUPERADMIN_BOOTSTRAP_SECRET" \
+            restomax:ci
+          trap 'docker logs restomax-ci || true; docker rm -f restomax-ci || true' EXIT
+          if ! curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-connrefused --retry-all-errors \
+            http://127.0.0.1:3000/api/health; then
+            echo "Container state after failed health check:"
+            docker inspect --format='status={{.State.Status}} exit={{.State.ExitCode}} error={{.State.Error}}' restomax-ci || true
+            docker logs restomax-ci || true
+            exit 1
+          fi
+          docker stop --timeout 15 restomax-ci
+          test "$(docker inspect --format='{{.State.ExitCode}}' restomax-ci)" = "0"
+          docker logs restomax-ci | grep -F 'Signal SIGTERM reçu'
+      - name: Dependency vulnerability audit
+        run: npm audit --audit-level=high
+
+  codeql:
+    name: CodeQL analysis
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+      - name: Autobuild
+        uses: github/codeql-action/autobuild@v3
+      - name: Analyze
+        uses: github/codeql-action/analyze@v3
+
+  secret-scan:
+    name: Secret scanning
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

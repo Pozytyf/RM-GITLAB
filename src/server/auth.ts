@@ -19,14 +19,14 @@ import type { Permission, RestaurantStatus, Role, UserStatus } from '../types/in
 
 const JWT_ISSUER = 'restomax-api';
 const JWT_AUDIENCE = 'restomax-app';
-const MIN_PROD_JWT_SECRET_LEN = 32;
+const MIN_PROD_JWT_SECRET_LEN = 64;
 
 let cachedDevJwtSecret: string | null = null;
 
 export function getJwtSecret(): string {
   const configured = process.env.JWT_SECRET?.trim();
   const isProdRuntime =
-    process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
+    process.env.NODE_ENV === 'production';
   const allowEphemeral = process.env.ALLOW_EPHEMERAL_JWT_SECRET === 'true';
 
   if (isProdRuntime && !allowEphemeral) {

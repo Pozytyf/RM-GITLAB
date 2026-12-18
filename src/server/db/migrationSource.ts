@@ -44,7 +44,9 @@ import * as m042 from '../migrations/202612130115_menu_item_portions.ts';
 import * as m043 from '../migrations/202612130130_menu_combos_discount.ts';
 import * as m044 from '../migrations/202612140100_recipe_optional_components.ts';
 import * as m045 from '../migrations/202612170040_stock_hierarchy_and_catalog_soft_delete.ts';
-import * as m046 from '../migrations/202612170100_stock_control_sessions.ts';
+import * as m046 from '../migrations/202612170041_revoke_seeded_demo_accounts.ts';
+import * as m047 from '../migrations/202612170100_stock_control_sessions.ts';
+import * as m048 from '../migrations/202612170101_pos_offline_vault_backups.ts';
 
 export const STATIC_MIGRATIONS: Record<string, Knex.Migration> = {
   '202611180001_create_tenants_and_users.ts': m001,
@@ -92,7 +94,9 @@ export const STATIC_MIGRATIONS: Record<string, Knex.Migration> = {
   '202612130130_menu_combos_discount.ts': m043,
   '202612140100_recipe_optional_components.ts': m044,
   '202612170040_stock_hierarchy_and_catalog_soft_delete.ts': m045,
-  '202612170100_stock_control_sessions.ts': m046,
+  '202612170041_revoke_seeded_demo_accounts.ts': m046,
+  '202612170100_stock_control_sessions.ts': m047,
+  '202612170101_pos_offline_vault_backups.ts': m048,
 };
 
 const MIGRATION_NAMES = Object.keys(STATIC_MIGRATIONS).sort();

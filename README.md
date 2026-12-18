@@ -1,60 +1,55 @@
-# Resto’MAX — Plateforme SaaS Multi-Tenant de Gestion de Restaurants
+# Resto’MAX
 
-Application SaaS complète destinée à la restauration (marché ivoirien & UEMOA — devise **FCFA / XOF**, fuseau **`Africa/Abidjan`**) : caisse POS avec mode hors-ligne, affichage cuisine KDS, prise de commande QR à table, boutique Click & Collect / Livraison, gestion des stocks et fiches techniques, comptabilité & clôture Z, paiements en ligne universels (Wave, Orange Money, MTN MoMo, Carte) et console Super-Admin.
+Plateforme SaaS multi-tenant de gestion de restaurants, conçue pour le marché ivoirien et l’UEMOA : caisse POS avec mode hors-ligne, KDS cuisine, commandes QR, Click & Collect, livraison, stocks, fiches techniques, comptabilité, paiements et console Super-Admin. Devise : FCFA (XOF), fuseau : `Africa/Abidjan`.
 
----
+## Architecture
 
-## Architecture technique
+- **Frontend** : React, TypeScript, Vite, Tailwind CSS, PWA.
+- **Backend** : Node.js 22+, Express, TypeScript et WebSocket.
+- **Données** : SQLite pour le développement local ; PostgreSQL obligatoire en production, avec isolation multi-tenant et migrations Knex.
+- **Temps réel** : WebSocket natif ; Redis ou PostgreSQL LISTEN/NOTIFY en déploiement multi-instance.
+- **Déploiement** : serveur Node.js autonome dans Docker. Aucun runtime serverless ou service propriétaire n'est requis.
 
-- **Frontend** : React 19, TypeScript, Vite, Tailwind CSS v4, `react-router-dom`, `i18next` (`fr` / `en`), PWA + mode POS hors-ligne (`IndexedDB` + repli `localStorage`).
-- **Backend** : Node.js, Express, TypeScript (`server.ts` + `src/server/app.ts`), journalisation JSON structurée (`src/server/logger.ts`), en-têtes `X-Request-Id`.
-- **Base de données** :
-  - **Développement / Autonome** : SQLite (`better-sqlite3` via Knex dans `./data/restomax.db` ou `:memory:`), aucune infrastructure externe requise.
-  - **Production** : PostgreSQL via Knex (`DATABASE_CLIENT=pg`, `DATABASE_URL`) avec RLS multi-tenant (`runWithTenantContext` → `SET LOCAL app.current_tenant_id`) et migrations réversibles (`src/server/migrations/`).
-- **Temps réel** : Bus WebSocket natif (`/ws`) avec support mono-instance autonome et option Redis / PostgreSQL `LISTEN/NOTIFY` en cluster.
-- **Paiements & sécurité financière** : Passerelle universelle configurable (`src/server/services/paymentGatewayService.ts`), vérification serveur stricte des montants, signature HMAC-SHA256 (`x-payment-signature`), table `payment_webhook_events` et idempotence.
+## Développement local
 
----
-
-## Démarrage local
-
-1. Installer les dépendances :
-   ```bash
-   npm install
-   ```
-2. (Optionnel) Copier `.env.example` vers `.env` pour personnaliser `JWT_SECRET` ou connecter PostgreSQL. En mode développement local, SQLite fonctionne immédiatement sans compte externe.
-3. Lancer l’application complète (API Express + WebSocket + Vite sur le port `3000`) :
-   ```bash
-   npm run dev
-   ```
-
----
-
-## Commandes utiles
+Prérequis : Node.js 22+ et npm.
 
 ```bash
-npm run lint        # Vérification TypeScript
-npm run test:unit   # Suite de tests unitaires et routes (SQLite :memory:)
-npm run test:auth   # Suite de tests d’authentification Jest
-npm run build       # Build frontend production (dist/)
-npm run migrate:latest
-npm run migrate:rollback
+npm ci
+cp .env.example .env
+npm run dev
 ```
 
----
+SQLite est utilisé localement par défaut. Configurez les secrets locaux dans `.env` avant de tester les fonctions d'authentification, d'e-mail ou de paiement.
 
-## Déploiement direct sur Vercel
+## Vérifications
 
-Le dépôt inclut `vercel.json` (SPA Vite + API Serverless Express `/api/index.ts` + tâche Cron `/api/cron/run`).
+```bash
+npm run lint
+npm run test:unit
+npm run test:auth
+npm run build
+```
 
-Variables d’environnement obligatoires à définir dans **Vercel → Project Settings → Environment Variables** :
+## Production autonome
 
-- `DATABASE_CLIENT` = `pg`
-- `DATABASE_URL` = URL PostgreSQL managé (Neon, Supabase, Vercel Postgres…) avec rôle applicatif non-superuser
-- `DATABASE_SSL` = `true`
-- `JWT_SECRET` = chaîne aléatoire d’au moins 32–64 caractères
-- `APP_ENCRYPTION_KEY` = clé hexadécimale de 64 caractères (AES-256-GCM)
-- `CRON_SECRET` = secret aléatoire pour sécuriser `/api/cron/run`
-- `APP_URL` = `https://votre-domaine.vercel.app` *(optionnel sur Vercel : détection automatique via `VERCEL_PROJECT_PRODUCTION_URL` / `VERCEL_URL` si absent)*
-- `VITE_DISABLE_WS` = `true` *(recommandé sur Vercel pour éviter les tentatives `/ws` inutiles, le rafraîchissement HTTP automatique prenant le relais)*
+1. Construire l'image avec le `Dockerfile` fourni.
+2. Fournir une base PostgreSQL dédiée et persistante.
+3. Configurer les variables d'environnement décrites dans `.env.example`. En production, définissez explicitement `APP_URL` en HTTPS, `DATABASE_CLIENT=pg`, `DATABASE_URL`, `JWT_SECRET`, `APP_ENCRYPTION_KEY` et `SUPERADMIN_BOOTSTRAP_SECRET`.
+4. Définir `ENABLE_BACKGROUND_CRON=true` sur une instance persistante, ou planifier l'appel authentifié à `/api/cron/run` depuis un ordonnanceur externe.
+5. Exécuter les migrations après sauvegarde de la base et validation sur staging : `npm run migrate:latest`.
+6. Démarrer avec `npm run start`. Le serveur écoute sur `0.0.0.0` et le port fourni par `PORT` (3000 par défaut).
 
+Le conteneur utilise un utilisateur non privilégié. Les fichiers de données persistants doivent être montés sur un volume adapté si des données locales sont utilisées ; en production, PostgreSQL reste la base recommandée et exigée par défaut.
+
+## Services externes optionnels
+
+Les intégrations métier (SMTP, WhatsApp, Google Maps, Redis, passerelle de paiement et observabilité) sont configurables indépendamment. Elles ne constituent pas des dépendances d'hébergement : désactivez ou configurez chaque intégration selon les fonctionnalités réellement utilisées.
+
+## Sécurité et exploitation
+
+- Ne commitez jamais de secrets.
+- Utilisez des secrets distincts et forts par environnement.
+- Faites une sauvegarde PostgreSQL avant chaque migration.
+- Validez les parcours métier, la restauration POS hors-ligne, les paiements et les webhooks sur staging avant ouverture au public.
+- Consultez `docs/security/` pour les procédures de sécurité et le coffre POS hors-ligne.

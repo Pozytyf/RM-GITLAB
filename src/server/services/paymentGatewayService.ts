@@ -124,9 +124,8 @@ export function normalizePaymentProvider(raw?: string | null): PaymentGatewayPro
 }
 
 export function isPaymentSimulationAllowed(): boolean {
-  if (process.env.ALLOW_SIMULATED_PAYMENTS === 'true') {
-    return true;
-  }
+  // Production and hosted deployments must never accept synthetic payment tokens,
+  // even when an operator accidentally sets ALLOW_SIMULATED_PAYMENTS=true.
   return !isProductionLikeRuntime();
 }
 

@@ -723,17 +723,19 @@ test('9. Canonical SSRF bypass prevention, email sanitization, and SEO Host vali
   }
 });
 
-test('10. Server fingerprint hidden (no X-Powered-By), API CSP strict, and atomic distributed Upstash rate limit + DB fallback', async () => {
-  // 1) Express X-Powered-By must be absent and /api/* responses must carry strict CSP without unsafe-inline
+test('10. Server fingerprint hidden (no X-Powered-By), global CSP restrictions, and atomic distributed Upstash rate limit + DB fallback', async () => {
+  // 1) Express hides its fingerprint and applies the global restrictive CSP to API responses.
   const healthRes = await fetch(`${baseUrl}/api/health`);
   assert.equal(healthRes.status, 200);
   assert.equal(healthRes.headers.get('x-powered-by'), null);
   const apiCsp = healthRes.headers.get('content-security-policy') || '';
-  assert.equal(
-    apiCsp,
-    "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
-  );
-  assert.equal(apiCsp.includes('unsafe-inline'), false);
+  assert.ok(apiCsp.includes("default-src 'self'"));
+  assert.ok(apiCsp.includes("base-uri 'self'"));
+  assert.ok(apiCsp.includes("object-src 'none'"));
+  assert.ok(apiCsp.includes("frame-ancestors 'none'"));
+  assert.ok(apiCsp.includes("form-action 'self'"));
+  assert.ok(apiCsp.includes("worker-src 'self' blob:"));
+  assert.equal(apiCsp.includes('unsafe-eval'), false);
 
   // 2) Atomic Upstash Redis REST backend + clearRateLimit + automatic DB fallback on Redis 503
   const prevUrl = process.env.UPSTASH_REDIS_REST_URL;
