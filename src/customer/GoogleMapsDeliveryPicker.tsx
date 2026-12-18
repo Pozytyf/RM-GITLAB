@@ -19,7 +19,6 @@ import {
 import { apiFetch } from '../services/api';
 
 const DEFAULT_ABIDJAN_CENTER = { lat: 5.3484, lng: -4.0305 };
-const ATTRIBUTION_IDS = ['gmp_mcp_codeassist_v1_aistudio'];
 
 export interface GoogleMapsLocationValue {
   address: string;
@@ -303,7 +302,6 @@ function MapsInteractiveSurface({
         <div className="w-full h-56">
           <GoogleMap
             mapId="DEMO_MAP_ID"
-            internalUsageAttributionIds={ATTRIBUTION_IDS}
             center={cameraCenter}
             zoom={cameraZoom}
             onCameraChanged={handleCameraChange}

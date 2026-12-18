@@ -37,7 +37,6 @@ test('1. Production JWT_SECRET validation rejects missing or short secret and ac
   await withTempEnv(
     {
       NODE_ENV: 'production',
-      VERCEL: undefined,
       JWT_SECRET: undefined,
       ALLOW_EPHEMERAL_JWT_SECRET: undefined,
     },
@@ -48,8 +47,7 @@ test('1. Production JWT_SECRET validation rejects missing or short secret and ac
 
   await withTempEnv(
     {
-      NODE_ENV: 'development',
-      VERCEL: '1',
+      NODE_ENV: 'production',
       JWT_SECRET: 'too-short-secret',
       ALLOW_EPHEMERAL_JWT_SECRET: undefined,
     },
@@ -61,7 +59,6 @@ test('1. Production JWT_SECRET validation rejects missing or short secret and ac
   await withTempEnv(
     {
       NODE_ENV: 'production',
-      VERCEL: '1',
       JWT_SECRET: 'a'.repeat(64),
       ALLOW_EPHEMERAL_JWT_SECRET: undefined,
     },

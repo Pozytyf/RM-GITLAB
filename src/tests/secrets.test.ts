@@ -27,11 +27,9 @@ test('production never stores a new secret in plaintext when the key is missing'
   const previous = {
     key: process.env.APP_ENCRYPTION_KEY,
     nodeEnv: process.env.NODE_ENV,
-    vercel: process.env.VERCEL,
   };
   delete process.env.APP_ENCRYPTION_KEY;
   process.env.NODE_ENV = 'production';
-  delete process.env.VERCEL;
   try {
     assert.throws(() => encryptSecret('must-not-be-plaintext'), /APP_ENCRYPTION_KEY/);
   } finally {
@@ -39,8 +37,6 @@ test('production never stores a new secret in plaintext when the key is missing'
     else process.env.APP_ENCRYPTION_KEY = previous.key;
     if (previous.nodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = previous.nodeEnv;
-    if (previous.vercel === undefined) delete process.env.VERCEL;
-    else process.env.VERCEL = previous.vercel;
   }
 });
 

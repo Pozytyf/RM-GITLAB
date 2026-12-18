@@ -47,7 +47,6 @@ export type PubSubBackend =
 
 export const INSTANCE_ID =
   process.env.INSTANCE_ID?.trim() ||
-  process.env.RAILWAY_REPLICA_ID?.trim() ||
   `node-${crypto.randomBytes(4).toString('hex')}`;
 
 const MAX_WS_BUFFERED_BYTES = 1024 * 1024;
